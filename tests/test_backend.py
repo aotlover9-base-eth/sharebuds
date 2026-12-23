@@ -33,6 +33,25 @@ def test_lists_only_physical_outputs(monkeypatch):
     assert devices["usb"].id == "alsa_output.usb-test.analog-stereo"
 
 
+def test_bluetooth_card_lookup_by_address_when_sink_has_no_card_index(monkeypatch):
+    sinks = [
+        {"name": "bluez_output.00_11_22_33_44_55.1", "description": "Test buds A",
+         "properties": {"api.bluez5.codec": "sbc", "device.id": "31"}},
+        {"name": "bluez_output.11_22_33_44_55_66.1", "description": "Test buds B",
+         "properties": {"api.bluez5.codec": "aac"}},
+    ]
+    cards = [
+        {"index": 110, "name": "bluez_card.00_11_22_33_44_55", "active_profile": "a2dp-sink"},
+        {"index": 111, "name": "bluez_card.11_22_33_44_55_66", "active_profile": "a2dp-sink-aac"},
+    ]
+    monkeypatch.setattr(backend, "run_command", lambda *args: json.dumps(sinks if args[-1] == "sinks" else cards))
+    first, second = AudioBackend().list_devices()
+    assert first.card == cards[0]["name"]
+    assert first.profile == "a2dp-sink"
+    assert second.card == cards[1]["name"]
+    assert second.profile == "a2dp-sink-aac"
+
+
 @pytest.mark.parametrize("value", [{"name": "test_sink"}, '{"name":"test_sink"}'])
 def test_configured_default_is_distinct_from_effective_default(monkeypatch, value):
     graph = [{

@@ -51,6 +51,16 @@ def properties(entry: dict[str, Any]) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def bluetooth_address(entry: dict[str, Any]) -> str | None:
+    """Read the stable Bluetooth address from a sink or card."""
+    props = properties(entry)
+    for candidate in (props.get("api.bluez5.address"), entry.get("name"), props.get("device.string")):
+        match = MAC_PATTERN.search(str(candidate or ""))
+        if match:
+            return match.group(1).replace("_", ":").upper()
+    return None
+
+
 def device_for_sink(sink: dict[str, Any], cards: dict[str, dict[str, Any]]) -> Device | None:
     """Convert one hardware sink into a device; ignore virtual and dummy sinks."""
     name = sink.get("name")
@@ -59,6 +69,12 @@ def device_for_sink(sink: dict[str, Any], cards: dict[str, dict[str, Any]]) -> D
     sink_props = properties(sink)
     card_index = str(sink.get("card"))
     card = cards.get(card_index, {})
+    # PipeWire's PulseAudio server may omit the Pulse card index from its
+    # sink JSON. Bluetooth nodes and cards still share the same MAC address.
+    address = bluetooth_address(sink)
+    if address and (name.startswith("bluez_output.") or sink_props.get("device.api") == "bluez5"
+                    or sink_props.get("device.bus") == "bluetooth"):
+        card = cards.get(address, card)
     props = {**properties(card), **sink_props}
     bus = str(props.get("device.bus", "")).lower()
     api = str(props.get("device.api", "")).lower()
@@ -69,12 +85,10 @@ def device_for_sink(sink: dict[str, Any], cards: dict[str, dict[str, Any]]) -> D
     codec = None
     if name.startswith("bluez_output.") or api == "bluez5" or bus == "bluetooth":
         kind = "bluetooth"
-        address = MAC_PATTERN.search(str(props.get("api.bluez5.address") or name))
-        if address is None and card_name:
-            address = MAC_PATTERN.search(card_name)
+        address = address or bluetooth_address(card)
         if address is None:
             return None
-        identifier = address.group(1).replace("_", ":").upper()
+        identifier = address
         codec = props.get("api.bluez5.codec") or None
     elif name.startswith("alsa_output.") or api == "alsa":
         port = str(sink.get("active_port", ""))
@@ -107,6 +121,10 @@ class AudioBackend:
         for card in self.list_cards():
             cards[str(card["index"])] = card
             cards[card["name"]] = card
+            if card["name"].startswith("bluez_card.") or properties(card).get("device.api") == "bluez5":
+                address = bluetooth_address(card)
+                if address:
+                    cards[address] = card
         devices: dict[str, Device] = {}
         for sink in sinks:
             device = device_for_sink(sink, cards)

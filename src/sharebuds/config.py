@@ -31,6 +31,10 @@ class Paths:
     def lock_file(self) -> Path:
         return self.runtime_dir / "session.lock"
 
+    @property
+    def control_socket(self) -> Path:
+        return self.runtime_dir / "control.sock"
+
 
 def write_json(path: Path, value: Any) -> None:
     """Replace a JSON file atomically, even if the app is interrupted."""

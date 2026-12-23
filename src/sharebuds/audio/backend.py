@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
 from ..models import Device
-from .process import APPLICATION_ID, COMBINED_SINK
+from .process import APPLICATION_ID, COMBINED_SINK, COMBINE_OUTPUT_PREFIX, DELAY_SINK_PREFIX, DELAY_OUTPUT_PREFIX
 
 AUTOSWITCH_SETTING = "bluetooth.autoswitch-to-headset-profile"
 CONFIGURED_DEFAULT = "default.configured.audio.sink"
 MAC_PATTERN = re.compile(r"([0-9a-f]{2}(?:[:_][0-9a-f]{2}){5})", re.IGNORECASE)
+DELAY_CONTROLS = ("dl:Delay (s)", "dr:Delay (s)")
 
 
 def run_command(*args: str) -> str:
@@ -49,6 +52,20 @@ def properties(entry: dict[str, Any]) -> dict[str, Any]:
     """Read the property dictionary of a PulseAudio object."""
     value = entry.get("properties")
     return value if isinstance(value, dict) else {}
+
+
+def delay_values(output: str) -> dict[str, float]:
+    """Read the named float controls reported by pw-cli enum-params Props."""
+    values = {}
+    for name in DELAY_CONTROLS:
+        pattern = rf'^\s*String "{re.escape(name)}"\s*\n\s*Float\s+(\S+)\s*$'
+        match = re.search(pattern, output, flags=re.MULTILINE)
+        if match:
+            try:
+                values[name] = float(match.group(1))
+            except ValueError:
+                continue
+    return values
 
 
 def bluetooth_address(entry: dict[str, Any]) -> str | None:
@@ -173,29 +190,102 @@ class AudioBackend:
             value = json.dumps({"name": name})
             run_command("pw-metadata", "-n", "default", "0", CONFIGURED_DEFAULT, value, "Spa:String:JSON")
 
-    def combined_targets(self) -> set[str]:
-        """Identify sinks wired to our playback branches in the PipeWire graph."""
-        graph = json_list(run_command("pw-dump", "--no-colors"), "pw-dump")
-        nodes = {
+    def _graph(self) -> list[dict[str, Any]]:
+        return json_list(run_command("pw-dump", "--no-colors"), "pw-dump")
+
+    def _nodes(self, graph: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+        return {
             entry["id"]: entry.get("info", {}).get("props", {})
             for entry in graph if entry.get("type") == "PipeWire:Interface:Node"
         }
-        branches = {
-            node_id for node_id, props in nodes.items()
-            if str(props.get("node.name", "")).startswith("sharebuds.out.")
-            or (props.get("application.id") == APPLICATION_ID
-                and props.get("media.class") == "Stream/Output/Audio")
-        }
+
+    def _linked_targets(self, graph: list[dict[str, Any]], nodes: dict[int, dict[str, Any]],
+                        branches: set[int]) -> set[str]:
         targets: set[str] = set()
         for entry in graph:
             if entry.get("type") != "PipeWire:Interface:Link":
                 continue
             info = entry.get("info", {})
+            if info.get("state") in ("error", "unlinked"):
+                continue
             if info.get("output-node-id") in branches:
                 target = nodes.get(info.get("input-node-id"), {}).get("node.name")
                 if isinstance(target, str):
                     targets.add(target)
         return targets
+
+    def combined_targets(self) -> set[str]:
+        """Identify the combine stream targets, excluding delay output branches."""
+        graph = self._graph()
+        nodes = self._nodes(graph)
+        branches = {
+            node_id for node_id, props in nodes.items()
+            if props.get("sharebuds.role") == "combine-output"
+            or str(props.get("node.name", "")).startswith(COMBINE_OUTPUT_PREFIX)
+            or (props.get("application.id") == APPLICATION_ID
+                and props.get("media.name") == "ShareBuds combine output")
+        }
+        return self._linked_targets(graph, nodes, branches)
+
+    def node_targets(self, output_name: str) -> set[str]:
+        """Identify the sinks connected to one exact delay output node."""
+        graph = self._graph()
+        nodes = self._nodes(graph)
+        branches = {node_id for node_id, props in nodes.items() if props.get("node.name") == output_name}
+        return self._linked_targets(graph, nodes, branches)
+
+    def set_delay(self, node_name: str, delay_ms: int) -> None:
+        """Update both live filter channels and confirm the reported values."""
+        if type(delay_ms) is not int or not 0 <= delay_ms <= 500:
+            raise RuntimeError("Delay must be a whole number from 0 to 500 ms.")
+        if not node_name.startswith(DELAY_SINK_PREFIX):
+            raise RuntimeError("Delay can only be changed on a ShareBuds delay sink.")
+        nodes = self._nodes(self._graph())
+        output_name = DELAY_OUTPUT_PREFIX + node_name.removeprefix(DELAY_SINK_PREFIX)
+        candidates = [node_id for name in (node_name, output_name)
+                      for node_id, props in nodes.items() if props.get("node.name") == name]
+        if not candidates:
+            raise RuntimeError(f"Delay sink {node_name} is unavailable. Start sharing first.")
+
+        # Discover the controls on the filter's own streams before writing.
+        # The PipeWire Props parameter contains an alternating string/float struct.
+        node_id = None
+        for candidate in candidates:
+            output = run_command("pw-cli", "enum-params", str(candidate), "Props")
+            if set(delay_values(output)) == set(DELAY_CONTROLS):
+                node_id = candidate
+                break
+        if node_id is None:
+            raise RuntimeError(f"The filter did not expose stereo delay controls. Inspect pw-cli enum-params {candidates[0]} Props.")
+
+        # Check that the numerical node ID still belongs to the same filter.
+        current = self._nodes(self._graph()).get(node_id, {})
+        original = nodes[node_id]
+        if (current.get("node.name") != original.get("node.name")
+                or current.get("object.serial") != original.get("object.serial")):
+            raise RuntimeError("The delay node changed while being inspected. Try again.")
+
+        seconds = delay_ms / 1000.0
+        values = [control for name in DELAY_CONTROLS for control in (name, seconds)]
+        payload = json.dumps({"params": values})
+        run_command("pw-cli", "set-param", str(node_id), "Props", payload)
+        for _ in range(5):
+            actual = delay_values(run_command("pw-cli", "enum-params", str(node_id), "Props"))
+            if set(actual) == set(DELAY_CONTROLS) and all(math.isclose(value, seconds, abs_tol=0.000001) for value in actual.values()):
+                return
+            time.sleep(0.05)
+        raise RuntimeError(f"PipeWire did not confirm a {delay_ms} ms delay on both channels. Inspect pw-cli enum-params {node_id} Props.")
+
+    def play_calibration_click(self, wav_path: Path) -> None:
+        """Play a calibration WAV only through the active combined sink."""
+        stream_props = {
+            "node.dont-fallback": True,
+            "node.dont-reconnect": True,
+            "node.dont-move": True,
+            "state.restore-target": False,
+            "application.name": "ShareBuds calibration",
+        }
+        run_command("pw-cat", "--playback", f"--target={COMBINED_SINK}", "--properties", json.dumps(stream_props), str(wav_path))
 
     def card_profile(self, card: str, profile: str) -> None:
         run_command("pactl", "set-card-profile", card, profile)

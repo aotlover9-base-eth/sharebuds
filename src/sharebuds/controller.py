@@ -9,8 +9,9 @@ from enum import Enum
 from typing import Any
 
 from .audio.backend import AudioBackend
-from .audio.process import COMBINED_SINK, CombineProcess
+from .audio.process import COMBINED_SINK, CombineProcess, DelayProcess
 from .config import Paths, load_settings, write_json
+from .control import ControlServer
 from .models import Device
 from .recovery import capture_volume, recover, save_journal, session_lock, stream_routes, stream_serial
 
@@ -130,6 +131,48 @@ class ShareController:
                 raise RuntimeError("Timed out waiting for ShareBuds to link to all selected outputs. Check the audio graph with pw-link -l.")
             stop_requested.wait(0.1)
 
+    def _wait_for_delay(self, process: DelayProcess, target: str, stop_requested: threading.Event) -> None:
+        deadline = time.monotonic() + 10
+        while True:
+            self._check_stop(stop_requested)
+            if not process.running():
+                raise RuntimeError(f"Delay filter for {target} exited. Check the ShareBuds log.")
+            if any(sink["name"] == process.sink_name for sink in self.backend.list_sinks()):
+                targets = self.backend.node_targets(process.output_name)
+                if targets - {target}:
+                    raise RuntimeError(f"Unsafe delay filter link(s): {', '.join(sorted(targets - {target}))}.")
+                if targets == {target}:
+                    return
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"Timed out waiting for the delay filter to link to {target}.")
+            stop_requested.wait(0.1)
+
+    def _set_delay(self, identifier: str, milliseconds: int, filters: dict[str, DelayProcess],
+                   settings: dict[str, Any]) -> None:
+        """Update one active filter and persist the new delay on success."""
+        if self.state is not State.SHARING:
+            raise RuntimeError("ShareBuds is not sharing audio.")
+        if identifier not in filters:
+            raise RuntimeError("This output is not selected in the current session. Run sharebuds list.")
+        if type(milliseconds) is not int or not 0 <= milliseconds <= 500:
+            raise RuntimeError("Delay must be an integer between 0 and 500 ms.")
+        preference = settings["devices"][identifier]
+        previous = preference.get("delay_ms", 0)
+        process = filters[identifier]
+        if not process.running():
+            raise RuntimeError("The device's delay filter is no longer running.")
+        try:
+            self.backend.set_delay(process.sink_name, milliseconds)
+            preference["delay_ms"] = milliseconds
+            write_json(self.paths.config_file, settings)
+        except Exception as error:
+            preference["delay_ms"] = previous
+            try:
+                self.backend.set_delay(process.sink_name, previous)
+            except Exception as rollback_error:
+                raise RuntimeError(f"Delay adjustment failed: {error}. Could not restore the previous delay: {rollback_error}") from error
+            raise
+
     def _move_existing_streams(self, journal: dict[str, Any]) -> None:
         # Use the routes captured before creating the virtual sink: its own
         # playback branches cannot appear in this snapshot.
@@ -163,6 +206,9 @@ class ShareController:
     def _run(self, ids: list[str], stop_requested: threading.Event) -> None:
         self.state = State.STARTING
         process: CombineProcess | None = None
+        filters: dict[str, DelayProcess] = {}
+        control: ControlServer | None = None
+        delay_lock = threading.Lock()
         journal_written = False
         failure: Exception | None = None
         stage = "recover a previous session"
@@ -195,22 +241,43 @@ class ShareController:
                 preference = settings["devices"].setdefault(device.id, {"volume": 40, "delay_ms": 0})
                 self.backend.set_volume(device.node_name, preference.get("volume", 40))
                 self.backend.set_mute(device.node_name, False)
+            stage = "start device delay filters"
+            for device in devices:
+                self._check_stop(stop_requested)
+                delay = settings["devices"][device.id].get("delay_ms", 0)
+                delay_process = DelayProcess(self.paths.runtime_dir, device.id, device.node_name, delay)
+                filters[device.id] = delay_process
+                delay_process.start()
+                self._wait_for_delay(delay_process, device.node_name, stop_requested)
             stage = "start combined audio output"
             self._check_stop(stop_requested)
-            process = CombineProcess(self.paths.runtime_dir, [device.node_name for device in devices])
+            delay_sinks = [filter_process.sink_name for filter_process in filters.values()]
+            process = CombineProcess(self.paths.runtime_dir, delay_sinks, delay_mode=True)
             process.start()
-            self._wait_for_combined(process, {device.node_name for device in devices}, stop_requested)
+            self._wait_for_combined(process, set(delay_sinks), stop_requested)
             stage = "route playback to ShareBuds"
             self.backend.set_default_sink(COMBINED_SINK)
             self._wait_for_default(stop_requested)
             self._move_existing_streams(journal)
             write_json(self.paths.config_file, settings)
             self.state = State.SHARING
+            stage = "start delay control"
+
+            def on_delay(identifier: str, milliseconds: int) -> None:
+                with delay_lock:
+                    if stop_requested.is_set():
+                        raise RuntimeError("Sharing is stopping.")
+                    self._set_delay(identifier, milliseconds, filters, settings)
+
+            control = ControlServer(self.paths.control_socket, on_delay)
+            control.start()
             print("Sharing audio. Press Ctrl+C to stop and restore your settings.", flush=True)
             stage = "share audio"
             while not stop_requested.wait(0.5):
                 if not process.running():
                     raise RuntimeError("The PipeWire child exited unexpectedly.")
+                if any(not delay_process.running() for delay_process in filters.values()):
+                    raise RuntimeError("A device delay filter exited unexpectedly.")
         except Cancelled:
             logging.info("Sharing cancelled during startup.")
         except Exception as error:
@@ -218,9 +285,17 @@ class ShareController:
             failure = RuntimeError(f"Could not {stage}: {error}")
         finally:
             self.state = State.STOPPING
+            if control is not None:
+                try:
+                    control.stop()
+                except Exception as error:
+                    logging.exception("Could not stop the delay control server")
+                    failure = RuntimeError(f"{failure or 'Sharing stopped.'} {error}")
             try:
-                if journal_written:
-                    recover(self.backend, self.paths)
+                # Let a pending control request finish before restoring audio.
+                with delay_lock:
+                    if journal_written:
+                        recover(self.backend, self.paths)
             except Exception as error:
                 logging.exception("Could not restore audio settings")
                 failure = RuntimeError(f"{failure or 'Sharing stopped.'} {error}")
@@ -230,6 +305,12 @@ class ShareController:
                         process.stop()
                     except Exception as error:
                         logging.exception("Could not stop the PipeWire child")
+                        failure = RuntimeError(f"{failure or 'Sharing stopped.'} {error}")
+                for delay_process in reversed(list(filters.values())):
+                    try:
+                        delay_process.stop()
+                    except Exception as error:
+                        logging.exception("Could not stop device delay filter")
                         failure = RuntimeError(f"{failure or 'Sharing stopped.'} {error}")
             self.state = State.ERROR if failure else State.IDLE
         if failure is not None:

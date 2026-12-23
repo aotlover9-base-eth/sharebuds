@@ -84,3 +84,29 @@ def test_failure_is_logged(fake_backend, tmp_path, capsys):
     assert "Traceback" not in output
     log_file = tmp_path / "state/sharebuds/sharebuds.log"
     assert "RuntimeError: Audio service unavailable." in log_file.read_text()
+
+
+def test_delay_cli(fake_backend, monkeypatch, tmp_path, capsys):
+    request = Mock()
+    monkeypatch.setattr(cli, "request_delay", request)
+    assert cli.main(["delay", "one", "120"]) == 0
+    request.assert_called_once_with(tmp_path / "runtime/sharebuds/control.sock", "one", 120)
+    assert "120 ms" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("milliseconds", ["-1", "501", "1.5"])
+def test_delay_cli_invalid(fake_backend, milliseconds):
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["delay", "one", milliseconds])
+    assert exit_info.value.code == 2
+
+
+def test_calibration_cli(fake_backend, monkeypatch, capsys):
+    def run(backend, paths, stop_requested):
+        assert backend is fake_backend
+        signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+        assert stop_requested.is_set()
+
+    monkeypatch.setattr(cli, "calibrate", run)
+    assert cli.main(["calibrate"]) == 0
+    assert "Calibration stopped." in capsys.readouterr().out

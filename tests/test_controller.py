@@ -18,6 +18,7 @@ class FakeAudio:
         self.streams = [{"index": 10, "sink": 1, "properties": {"object.serial": "100"}}]
         self.default = "speaker"
         self.fail_move = False
+        self.delays = {}
 
     @staticmethod
     def sink(index, name):
@@ -38,7 +39,13 @@ class FakeAudio:
         return []
 
     def combined_targets(self):
-        return {"speaker", "hdmi"}
+        return {"sharebuds.delay.speaker", "sharebuds.delay.hdmi"}
+
+    def node_targets(self, output_name):
+        return {output_name.removeprefix("sharebuds.out.")}
+
+    def set_delay(self, sink_name, delay_ms):
+        self.delays[sink_name] = delay_ms
 
     def default_sink(self):
         return self.default
@@ -77,8 +84,9 @@ def session(tmp_path, monkeypatch):
     backend = FakeAudio(event)
 
     class FakeProcess:
-        def __init__(self, runtime_dir, names):
-            assert names == ["speaker", "hdmi"]
+        def __init__(self, runtime_dir, names, *, delay_mode):
+            assert names == ["sharebuds.delay.speaker", "sharebuds.delay.hdmi"]
+            assert delay_mode
             self.active = False
 
         def start(self):
@@ -92,7 +100,38 @@ def session(tmp_path, monkeypatch):
             backend.sinks = [sink for sink in backend.sinks if sink["name"] != "sharebuds_combined"]
             self.active = False
 
+    class FakeDelayProcess:
+        def __init__(self, runtime_dir, device_id, target_name, delay_ms):
+            self.sink_name = f"sharebuds.delay.{device_id}"
+            self.output_name = f"sharebuds.out.{device_id}"
+            self.active = False
+            self.index = 4 + len(backend.delays)
+            backend.delays[self.sink_name] = delay_ms
+
+        def start(self):
+            backend.sinks.append(backend.sink(self.index, self.sink_name))
+            self.active = True
+
+        def running(self):
+            return self.active
+
+        def stop(self):
+            backend.sinks = [sink for sink in backend.sinks if sink["name"] != self.sink_name]
+            self.active = False
+
+    class FakeControlServer:
+        def __init__(self, path, on_delay):
+            self.on_delay = on_delay
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
     monkeypatch.setattr("sharebuds.controller.CombineProcess", FakeProcess)
+    monkeypatch.setattr("sharebuds.controller.DelayProcess", FakeDelayProcess)
+    monkeypatch.setattr("sharebuds.controller.ControlServer", FakeControlServer)
     return ShareController(backend, paths), backend, paths, event
 
 
@@ -123,12 +162,41 @@ def test_failed_stream_move_rolls_back(session):
 def test_unexpected_graph_target_rolls_back(session, monkeypatch):
     controller, audio, paths, event = session
     before = audio.list_sinks()
-    monkeypatch.setattr(audio, "combined_targets", lambda: {"speaker", "sharebuds_combined"})
+    monkeypatch.setattr(audio, "combined_targets", lambda: {"sharebuds.delay.speaker", "sharebuds_combined"})
     with pytest.raises(RuntimeError, match="Unsafe ShareBuds audio link"):
         controller.share(["speaker", "hdmi"], event)
     assert audio.default_sink() == "speaker"
     assert audio.list_sinks() == before
     assert not paths.state_file.exists()
+
+
+def test_unexpected_delay_filter_target_rolls_back(session, monkeypatch):
+    controller, audio, paths, event = session
+    before = audio.list_sinks()
+    monkeypatch.setattr(audio, "node_targets", lambda name: {"sharebuds_combined"})
+    with pytest.raises(RuntimeError, match="Unsafe delay filter link"):
+        controller.share(["speaker", "hdmi"], event)
+    assert audio.default_sink() == "speaker"
+    assert audio.list_sinks() == before
+    assert not paths.state_file.exists()
+
+
+def test_live_delay_updates_only_selected_filter_and_persists(session):
+    controller, audio, paths, event = session
+    from sharebuds.controller import DelayProcess
+
+    delay_filter = DelayProcess(paths.runtime_dir, "speaker", "speaker", 0)
+    delay_filter.start()
+    controller.state = State.SHARING
+    settings = {"devices": {"speaker": {"volume": 40, "delay_ms": 0}}, "groups": {}}
+    controller._set_delay("speaker", 240, {"speaker": delay_filter}, settings)
+    assert audio.delays[delay_filter.sink_name] == 240
+    assert load_settings(paths.config_file)["devices"]["speaker"]["delay_ms"] == 240
+    with pytest.raises(RuntimeError, match="not selected"):
+        controller._set_delay("hdmi", 100, {"speaker": delay_filter}, settings)
+    with pytest.raises(RuntimeError, match="between"):
+        controller._set_delay("speaker", 501, {"speaker": delay_filter}, settings)
+    delay_filter.stop()
 
 
 def test_invalid_selection_never_changes_audio(session):

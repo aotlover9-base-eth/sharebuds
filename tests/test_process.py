@@ -7,7 +7,10 @@ import sys
 import pytest
 
 from sharebuds.audio import _child
-from sharebuds.audio.process import COMBINED_SINK, CombineProcess, combine_config
+from sharebuds.audio.process import (
+    APPLICATION_ID, COMBINED_SINK, CombineProcess, DelayProcess,
+    combine_config, delay_config, delay_names,
+)
 
 
 def test_combine_config_limits_streams_to_selected_sinks():
@@ -38,6 +41,65 @@ def test_rule_special_prefixes_remain_literal():
     assert [rule["matches"][0]["node.name"] for rule in args["stream.rules"]] == [
         r"~^~a\.b$", r"~^!c\[d\]$",
     ]
+
+
+def test_delay_filter_is_stereo_and_links_only_to_physical_sink():
+    device_id = "AA:BB:CC:DD:EE:FF"
+    target = 'bluez_output."quoted"\\sink'
+    sink, output = delay_names(device_id)
+    config = delay_config(device_id, target, 125)
+    module = config["context.modules"][-1]
+    assert module["name"] == "libpipewire-module-filter-chain"
+    args = module["args"]
+    assert args["filter.graph"]["inputs"] == ["dl:In", "dr:In"]
+    assert args["filter.graph"]["outputs"] == ["dl:Out", "dr:Out"]
+    for node in args["filter.graph"]["nodes"]:
+        assert node["label"] == "delay"
+        assert node["config"]["max-delay"] == 1.0
+        assert node["control"]["Delay (s)"] == 0.125
+    assert args["capture.props"]["node.name"] == sink
+    assert args["capture.props"]["sharebuds.role"] == "delay-sink"
+    assert args["capture.props"]["media.class"] == "Audio/Sink"
+    assert args["playback.props"]["node.name"] == output
+    assert args["playback.props"]["target.object"] == target
+    for property_name in ("node.dont-fallback", "node.dont-move", "node.dont-reconnect"):
+        assert args["playback.props"][property_name] is True
+    assert args["playback.props"]["state.restore-target"] is False
+    assert device_id not in sink and device_id not in output
+
+
+def test_combine_delay_mode_matches_only_owned_delay_sinks():
+    names = [delay_names("first")[0], delay_names("second")[0]]
+    args = combine_config(names, delay_mode=True, latency_compensate=False)["context.modules"][-1]["args"]
+    assert args["combine.latency-compensate"] is False
+    assert args["stream.props"]["sharebuds.role"] == "combine-output"
+    assert args["stream.rules"] == [{
+        "matches": [{
+            "media.class": "Audio/Sink", "node.name": "~^sharebuds[.]delay[.].*$",
+            "application.id": APPLICATION_ID, "sharebuds.role": "delay-sink",
+        }],
+        "actions": {"create-stream": {}},
+    }]
+
+
+@pytest.mark.parametrize("delay", [-1, 501, True, 12.5])
+def test_delay_range(delay):
+    with pytest.raises(ValueError):
+        delay_config("device", "speaker", delay)
+
+
+def test_delay_cannot_target_a_virtual_sharebuds_node():
+    with pytest.raises(ValueError):
+        delay_config("device", COMBINED_SINK, 0)
+    with pytest.raises(ValueError):
+        delay_config("device", delay_names("other")[0], 0)
+
+
+def test_delay_process_names_are_stable(tmp_path):
+    first = DelayProcess(tmp_path, "device", "speaker", 0)
+    second = DelayProcess(tmp_path, "device", "speaker.2", 200)
+    assert first.sink_name == second.sink_name
+    assert first.output_name == second.output_name
 
 
 def test_start_failure_removes_only_owned_file(tmp_path, monkeypatch):

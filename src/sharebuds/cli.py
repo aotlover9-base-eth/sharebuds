@@ -14,7 +14,9 @@ from pathlib import Path
 from types import FrameType
 
 from .audio.backend import AudioBackend
+from .calibration import calibrate
 from .config import Paths
+from .control import request_delay
 from .controller import ShareController
 
 
@@ -25,6 +27,10 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("list", help="List available audio outputs and their IDs.")
     share = commands.add_parser("share", help="Share audio until Ctrl+C restores your settings.")
     share.add_argument("ids", nargs="+", metavar="ID", help="Two or more distinct IDs from sharebuds list.")
+    delay = commands.add_parser("delay", help="Adjust a selected device's delay during sharing.")
+    delay.add_argument("id", metavar="ID", help="Device ID from sharebuds list.")
+    delay.add_argument("ms", type=int, metavar="MS", help="Delay from 0 to 500 milliseconds.")
+    commands.add_parser("calibrate", help="Play a repeating click for manual synchronization.")
     commands.add_parser("restore", help="Restore audio settings after an interrupted session.")
     commands.add_parser("doctor", help="Check audio services and Bluetooth support.")
     return parser
@@ -124,9 +130,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "share" and (len(args.ids) < 2 or len(set(args.ids)) != len(args.ids)):
         parser.error("share requires at least two distinct output IDs. Run sharebuds list first.")
+    if args.command == "delay" and not 0 <= args.ms <= 500:
+        parser.error("delay must be an integer from 0 to 500 ms.")
 
     with command_logging() as log_file:
         try:
+            if args.command == "delay":
+                request_delay(Paths.from_environment().control_socket, args.id, args.ms)
+                print(f"Set delay for {display(args.id)} to {args.ms} ms.")
+                return 0
             backend = AudioBackend()
             if args.command == "list":
                 list_outputs(backend)
@@ -134,6 +146,10 @@ def main(argv: list[str] | None = None) -> int:
                 for section in backend.doctor():
                     for line in section.splitlines():
                         print(display(line))
+            elif args.command == "calibrate":
+                with stop_on_signal() as stop_requested:
+                    calibrate(backend, Paths.from_environment(), stop_requested)
+                print("Calibration stopped.")
             else:
                 controller = ShareController(backend, Paths.from_environment())
                 if args.command == "restore":

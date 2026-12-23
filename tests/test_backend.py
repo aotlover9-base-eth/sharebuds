@@ -92,9 +92,66 @@ def test_reads_current_autoswitch_not_saved_or_default(monkeypatch):
 
 def test_identifies_our_link_targets(monkeypatch):
     graph = [
-        {"id": 1, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "sharebuds.out.0"}}},
-        {"id": 2, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "test_sink"}}},
+        {"id": 1, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "sharebuds.combine.out", "sharebuds.role": "combine-output"}}},
+        {"id": 2, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "sharebuds.delay.test"}}},
         {"id": 3, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 1, "input-node-id": 2}},
+        {"id": 4, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "sharebuds.out.test", "sharebuds.role": "delay-output", "application.id": backend.APPLICATION_ID, "media.class": "Stream/Output/Audio"}}},
+        {"id": 5, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "test_sink"}}},
+        {"id": 6, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 4, "input-node-id": 5}},
     ]
     monkeypatch.setattr(backend, "run_command", lambda *args: json.dumps(graph))
-    assert AudioBackend().combined_targets() == {"test_sink"}
+    assert AudioBackend().combined_targets() == {"sharebuds.delay.test"}
+    assert AudioBackend().node_targets("sharebuds.out.test") == {"test_sink"}
+
+
+def test_live_delay_discovers_and_updates_both_controls(monkeypatch):
+    graph = [{
+        "id": 1, "type": "PipeWire:Interface:Node",
+        "info": {"props": {"node.name": "sharebuds.delay.test", "object.serial": 5}},
+    }]
+    calls = []
+    delay_seconds = 0.0
+
+    def run(*args):
+        nonlocal delay_seconds
+        calls.append(args)
+        if args[0] == "pw-dump":
+            return json.dumps(graph)
+        if args[1] == "enum-params":
+            return f'String "dl:Delay (s)"\nFloat {delay_seconds:.6f}\nString "dr:Delay (s)"\nFloat {delay_seconds:.6f}'
+        assert args[1] == "set-param"
+        assert json.loads(args[-1]) == {"params": ["dl:Delay (s)", 0.125, "dr:Delay (s)", 0.125]}
+        delay_seconds = 0.125
+        return ""
+
+    monkeypatch.setattr(backend, "run_command", run)
+    AudioBackend().set_delay("sharebuds.delay.test", 125)
+    assert calls[1] == ("pw-cli", "enum-params", "1", "Props")
+    assert calls[-1] == ("pw-cli", "enum-params", "1", "Props")
+
+
+def test_delay_refuses_out_of_range_and_unverified_controls(monkeypatch):
+    graph = [{"id": 1, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "sharebuds.delay.test"}}}]
+
+    def run(*args):
+        assert "set-param" not in args
+        if args[0] == "pw-dump":
+            return json.dumps(graph)
+        return 'String "dl:Delay (s)"\nFloat 0.0'
+
+    monkeypatch.setattr(backend, "run_command", run)
+    with pytest.raises(RuntimeError, match="0 to 500"):
+        AudioBackend().set_delay("sharebuds.delay.test", 501)
+    with pytest.raises(RuntimeError, match="did not expose stereo delay controls"):
+        AudioBackend().set_delay("sharebuds.delay.test", 100)
+
+
+def test_calibration_targets_only_combined_output(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(backend, "run_command", lambda *args: calls.append(args) or "")
+    wav = tmp_path / "click.wav"
+    AudioBackend().play_calibration_click(wav)
+    command = calls[0]
+    assert command[:4] == ("pw-cat", "--playback", "--target=sharebuds_combined", "--properties")
+    assert json.loads(command[4])["node.dont-fallback"] is True
+    assert command[-1] == str(wav)

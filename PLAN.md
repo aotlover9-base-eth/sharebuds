@@ -36,8 +36,8 @@ Live PipeWire and PulseAudio commands (`pw-dump`, `wpctl status`, `pactl info`) 
 ### Phase 2 — Synchronization and calibration
 
 - Add a stereo delay filter per device. Route the combined sink to these filters using the anchored name pattern `~^sharebuds[.]delay[.].*$`. Verify each filter's playback links point to its intended physical sink before sharing.
-- The installed filter-chain documentation confirms the `delay` builtin, `max-delay`, input/output ports `In` and `Out`, and the `Delay (s)` control. Use `pw-cli enum-params ID PropInfo` and `pw-cli enum-params ID Props` on an actual filter to establish the exact dynamic control payload for `pw-cli set-param ID Props PARAM_JSON` before implementing live updates.
-- Add 0–500 ms manual delay control through the CLI/backend and save calibration per device. Play a generated calibration click once per second with `pw-cat --playback --target=sharebuds_combined`. Test automatic latency compensation against manual adjustment and disable it if it cancels the adjustment. Test mpv and a browser for lip sync and inspect `pw-link -t`, `pactl list sinks`, and node latency parameters.
+- The installed filter-chain documentation confirms the `delay` builtin, `max-delay`, input/output ports `In` and `Out`, and the `Delay (s)` control. The stereo `Props` payload was verified offline with the installed SPA JSON-to-pod library. Live updates first enumerate the actual filter controls with `pw-cli enum-params ID Props`, write both channel values together, and read them back before saving the new delay.
+- Add 0–500 ms manual delay control through the CLI/backend and save calibration per device. The foreground sharing session owns a private Unix socket so a second CLI can adjust the filters without restarting them. Play a generated calibration click once per second with `pw-cat --playback --target=sharebuds_combined`. Test automatic latency compensation against manual adjustment and disable it if it cancels the adjustment. Test mpv and a browser for lip sync and inspect `pw-link -t`, `pactl list sinks`, and node latency parameters.
 - On each delay output, set `target.object` to the exact physical node name, `node.dont-fallback = true`, `node.dont-move = true`, `node.dont-reconnect = true`, `node.passive = true` and `state.restore-target = false`. Installed WirePlumber scripts confirm that the first two `dont-*` properties prevent fallback and metadata redirection, and that target restoration can be disabled for owned streams. Recreate a branch when a target returns because `dont-reconnect` can destroy its stream when the target disappears. Verify the real links with `pw-link -l`.
 
 ### Phase 3 — Desktop interface
@@ -120,3 +120,8 @@ Run these in your ordinary desktop terminal. These are read-only checks. You can
    ```
 
 Paste the output, including errors, and approve the plan to begin Phase 1. No audio playback or synchronization tests have been performed in Phase 0.
+
+## Implementation status
+
+- Phase 1: the user confirmed sharing with two Bluetooth outputs and restoring audio. Bluetooth card matching was corrected after testing actual device discovery.
+- Phase 2: delay and combine configurations pass the installed PipeWire config parser; live delay updates, calibration and routing safeguards are implemented. Hardware tests for delay audibility, link routing and video lip sync are pending. Two real Unix socket tests must run in the user's desktop because the sandbox denies the bind operation; fake protocol and audio tests pass.

@@ -76,7 +76,6 @@ def test_combine_delay_mode_matches_only_owned_delay_sinks():
     assert args["stream.rules"] == [{
         "matches": [{
             "media.class": "Audio/Sink", "node.name": "~^sharebuds[.]delay[.].*$",
-            "application.id": APPLICATION_ID, "sharebuds.role": "delay-sink",
         }],
         "actions": {"create-stream": {}},
     }]

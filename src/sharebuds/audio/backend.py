@@ -218,12 +218,15 @@ class AudioBackend:
         """Identify the combine stream targets, excluding delay output branches."""
         graph = self._graph()
         nodes = self._nodes(graph)
+        combined = next((props for props in nodes.values() if props.get("node.name") == COMBINED_SINK), {})
+        group = combined.get("node.group")
         branches = {
             node_id for node_id, props in nodes.items()
             if props.get("sharebuds.role") == "combine-output"
             or str(props.get("node.name", "")).startswith(COMBINE_OUTPUT_PREFIX)
             or (props.get("application.id") == APPLICATION_ID
                 and props.get("media.name") == "ShareBuds combine output")
+            or (group and props.get("node.group") == group and props.get("node.name") != COMBINED_SINK)
         }
         return self._linked_targets(graph, nodes, branches)
 

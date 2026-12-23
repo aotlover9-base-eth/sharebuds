@@ -88,14 +88,14 @@ def combine_config(
         for name in sink_names:
             if not name.startswith(DELAY_SINK_PREFIX) or "\x00" in name:
                 raise ValueError(f"Invalid delay sink name: {name!r}")
-        # Let the combine module bind each branch to the matched sink's
-        # object serial, including filters that are created after startup.
+        # The registry advertises the sink name and media class. Other
+        # application-specific properties may exist only in node info, so
+        # requiring them in stream.rules can prevent any streams from forming.
+        # The controller separately verifies the resulting target set.
         rules.append({
             "matches": [{
                 "media.class": "Audio/Sink",
                 "node.name": "~^sharebuds[.]delay[.].*$",
-                "application.id": APPLICATION_ID,
-                "sharebuds.role": "delay-sink",
             }],
             "actions": {"create-stream": {}},
         })

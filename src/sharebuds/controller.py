@@ -136,6 +136,7 @@ class ShareController:
 
     def _wait_for_combined(self, process: CombineProcess, expected: set[str], stop_requested: threading.Event) -> None:
         deadline = time.monotonic() + 10
+        targets: set[str] = set()
         while True:
             self._check_stop(stop_requested)
             if not process.running():
@@ -147,6 +148,7 @@ class ShareController:
                 if targets == expected:
                     return
             if time.monotonic() >= deadline:
+                logging.error("Combined output link timeout. Expected: %s. Observed: %s.", sorted(expected), sorted(targets))
                 raise RuntimeError("Timed out waiting for ShareBuds to link to all selected outputs. Check the audio graph with pw-link -l.")
             stop_requested.wait(0.1)
 

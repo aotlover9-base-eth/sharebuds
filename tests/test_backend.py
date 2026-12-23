@@ -104,6 +104,17 @@ def test_identifies_our_link_targets(monkeypatch):
     assert AudioBackend().node_targets("sharebuds.out.test") == {"test_sink"}
 
 
+def test_combined_targets_can_be_identified_by_module_node_group(monkeypatch):
+    graph = [
+        {"id": 1, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "sharebuds_combined", "node.group": "combine-sink-test"}}},
+        {"id": 2, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "output.sharebuds_combined_test", "node.group": "combine-sink-test"}}},
+        {"id": 3, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "sharebuds.delay.test", "node.group": "filter-chain-test"}}},
+        {"id": 4, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 2, "input-node-id": 3}},
+    ]
+    monkeypatch.setattr(backend, "run_command", lambda *args: json.dumps(graph))
+    assert AudioBackend().combined_targets() == {"sharebuds.delay.test"}
+
+
 def test_live_delay_discovers_and_updates_both_controls(monkeypatch):
     graph = [{
         "id": 1, "type": "PipeWire:Interface:Node",

@@ -110,3 +110,12 @@ def test_calibration_cli(fake_backend, monkeypatch, capsys):
     monkeypatch.setattr(cli, "calibrate", run)
     assert cli.main(["calibrate"]) == 0
     assert "Calibration stopped." in capsys.readouterr().out
+
+
+def test_default_and_explicit_gui_launch(fake_backend, monkeypatch):
+    from sharebuds.ui import app
+    launch = Mock(return_value=0)
+    monkeypatch.setattr(app, "launch", launch)
+    assert cli.main([]) == 0
+    assert cli.main(["gui"]) == 0
+    assert launch.call_count == 2

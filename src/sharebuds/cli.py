@@ -24,6 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Describe the available commands and validate their arguments."""
     parser = argparse.ArgumentParser(prog="sharebuds", description="Share audio with multiple outputs.")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("gui", help="Open the ShareBuds desktop window.")
     commands.add_parser("list", help="List available audio outputs and their IDs.")
     share = commands.add_parser("share", help="Share audio until Ctrl+C restores your settings.")
     share.add_argument("ids", nargs="+", metavar="ID", help="Two or more distinct IDs from sharebuds list.")
@@ -127,7 +128,8 @@ def command_logging() -> Iterator[Path | None]:
 def main(argv: list[str] | None = None) -> int:
     """Run a ShareBuds command and return its process exit status."""
     parser = build_parser()
-    args = parser.parse_args(argv)
+    arguments = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(arguments or ["gui"])
     if args.command == "share" and (len(args.ids) < 2 or len(set(args.ids)) != len(args.ids)):
         parser.error("share requires at least two distinct output IDs. Run sharebuds list first.")
     if args.command == "delay" and not 0 <= args.ms <= 500:
@@ -135,6 +137,10 @@ def main(argv: list[str] | None = None) -> int:
 
     with command_logging() as log_file:
         try:
+            if args.command == "gui":
+                # Command-line diagnostics remain usable without GTK.
+                from .ui.app import launch
+                return launch()
             if args.command == "delay":
                 request_delay(Paths.from_environment().control_socket, args.id, args.ms)
                 print(f"Set delay for {display(args.id)} to {args.ms} ms.")

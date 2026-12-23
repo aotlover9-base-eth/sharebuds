@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 from enum import Enum
 from typing import Any
 
@@ -46,20 +47,38 @@ def choose_a2dp(card: dict[str, Any]) -> str:
 class ShareController:
     """Run the same audio-sharing lifecycle for CLI and future GTK callers."""
 
-    def __init__(self, backend: AudioBackend, paths: Paths) -> None:
+    def __init__(self, backend: AudioBackend, paths: Paths, on_state: Callable[[State], None] | None = None) -> None:
         self.backend = backend
         self.paths = paths
         self.state = State.IDLE
+        self._on_state = on_state
+        self._control_lock = threading.RLock()
+        self._filters: dict[str, DelayProcess] = {}
+        self._active_devices: dict[str, Device] = {}
+        self._settings: dict[str, Any] = {}
+        self._stop_requested: threading.Event | None = None
+
+    def _transition(self, state: State) -> None:
+        """Publish each real state change without letting an observer break cleanup."""
+        with self._control_lock:
+            if self.state is state:
+                return
+            self.state = state
+        if self._on_state is not None:
+            try:
+                self._on_state(state)
+            except Exception:
+                logging.exception("ShareBuds state observer failed")
 
     def restore(self) -> bool:
         with session_lock(self.paths):
-            self.state = State.STOPPING
+            self._transition(State.STOPPING)
             try:
                 restored = recover(self.backend, self.paths)
             except Exception:
-                self.state = State.ERROR
+                self._transition(State.ERROR)
                 raise
-            self.state = State.IDLE
+            self._transition(State.IDLE)
             return restored
 
     def _select(self, ids: list[str]) -> list[Device]:
@@ -147,31 +166,107 @@ class ShareController:
                 raise RuntimeError(f"Timed out waiting for the delay filter to link to {target}.")
             stop_requested.wait(0.1)
 
-    def _set_delay(self, identifier: str, milliseconds: int, filters: dict[str, DelayProcess],
-                   settings: dict[str, Any]) -> None:
-        """Update one active filter and persist the new delay on success."""
+    def _require_sharing(self) -> None:
         if self.state is not State.SHARING:
             raise RuntimeError("ShareBuds is not sharing audio.")
-        if identifier not in filters:
+        if self._stop_requested is not None and self._stop_requested.is_set():
+            raise RuntimeError("Sharing is stopping.")
+
+    def _selected_device(self, identifier: str) -> Device:
+        self._require_sharing()
+        if identifier not in self._active_devices:
             raise RuntimeError("This output is not selected in the current session. Run sharebuds list.")
+        return self._active_devices[identifier]
+
+    @staticmethod
+    def _validate_delay(milliseconds: int) -> None:
         if type(milliseconds) is not int or not 0 <= milliseconds <= 500:
             raise RuntimeError("Delay must be an integer between 0 and 500 ms.")
-        preference = settings["devices"][identifier]
-        previous = preference.get("delay_ms", 0)
-        process = filters[identifier]
-        if not process.running():
-            raise RuntimeError("The device's delay filter is no longer running.")
-        try:
-            self.backend.set_delay(process.sink_name, milliseconds)
-            preference["delay_ms"] = milliseconds
-            write_json(self.paths.config_file, settings)
-        except Exception as error:
-            preference["delay_ms"] = previous
+
+    @staticmethod
+    def _validate_volume(percent: int) -> None:
+        if type(percent) is not int or not 0 <= percent <= 100:
+            raise RuntimeError("Volume must be an integer between 0 and 100 percent.")
+
+    def set_delay(self, identifier: str, milliseconds: int) -> None:
+        """Update one active filter and persist the new delay on success."""
+        with self._control_lock:
+            self._selected_device(identifier)
+            self._validate_delay(milliseconds)
+            preference = self._settings["devices"][identifier]
+            previous = preference.get("delay_ms", 0)
+            process = self._filters[identifier]
+            if not process.running():
+                raise RuntimeError("The device's delay filter is no longer running.")
             try:
-                self.backend.set_delay(process.sink_name, previous)
-            except Exception as rollback_error:
-                raise RuntimeError(f"Delay adjustment failed: {error}. Could not restore the previous delay: {rollback_error}") from error
-            raise
+                self.backend.set_delay(process.sink_name, milliseconds)
+                preference["delay_ms"] = milliseconds
+                write_json(self.paths.config_file, self._settings)
+            except Exception as error:
+                preference["delay_ms"] = previous
+                try:
+                    self.backend.set_delay(process.sink_name, previous)
+                except Exception as rollback_error:
+                    raise RuntimeError(f"Delay adjustment failed: {error}. Could not restore the previous delay: {rollback_error}") from error
+                raise
+
+    def set_volume(self, identifier: str, percent: int) -> None:
+        """Set a selected physical output's volume and remember the preference."""
+        with self._control_lock:
+            device = self._selected_device(identifier)
+            self._validate_volume(percent)
+            sink = next((item for item in self.backend.list_sinks() if item["name"] == device.node_name), None)
+            if sink is None:
+                raise RuntimeError("This output is unavailable. Reconnect the device to change its volume.")
+            previous_volume = capture_volume(sink)["channels"]
+            preference = self._settings["devices"][identifier]
+            previous_preference = preference.get("volume", 40)
+            try:
+                self.backend.set_volume(device.node_name, percent)
+                preference["volume"] = percent
+                write_json(self.paths.config_file, self._settings)
+            except Exception as error:
+                preference["volume"] = previous_preference
+                try:
+                    self.backend.restore_volume(device.node_name, previous_volume)
+                except Exception as rollback_error:
+                    raise RuntimeError(f"Volume adjustment failed: {error}. Could not restore the previous volume: {rollback_error}") from error
+                raise
+
+    def set_mute(self, identifier: str, muted: bool) -> None:
+        """Mute or unmute one selected physical output for the current session."""
+        with self._control_lock:
+            device = self._selected_device(identifier)
+            if type(muted) is not bool:
+                raise RuntimeError("Mute must be enabled or disabled.")
+            self.backend.set_mute(device.node_name, muted)
+
+    def set_master_volume(self, percent: int) -> None:
+        """Change only the virtual combined sink's volume."""
+        with self._control_lock:
+            self._require_sharing()
+            self._validate_volume(percent)
+            self.backend.set_volume(COMBINED_SINK, percent)
+
+    def set_preference(self, identifier: str, *, volume: int | None = None, delay_ms: int | None = None) -> None:
+        """Save a device preference while idle without changing its audio settings."""
+        with self._control_lock:
+            if self.state not in (State.IDLE, State.ERROR):
+                raise RuntimeError("Stop sharing before changing idle preferences.")
+            if not identifier:
+                raise RuntimeError("A valid output ID is required.")
+            if volume is not None:
+                self._validate_volume(volume)
+            if delay_ms is not None:
+                self._validate_delay(delay_ms)
+            with session_lock(self.paths):
+                settings = load_settings(self.paths.config_file)
+                preference = settings["devices"].setdefault(identifier, {"volume": 40, "delay_ms": 0})
+                if volume is not None:
+                    preference["volume"] = volume
+                if delay_ms is not None:
+                    preference["delay_ms"] = delay_ms
+                write_json(self.paths.config_file, settings)
 
     def _move_existing_streams(self, journal: dict[str, Any]) -> None:
         # Use the routes captured before creating the virtual sink: its own
@@ -204,11 +299,10 @@ class ShareController:
             self._run(ids, stop_requested)
 
     def _run(self, ids: list[str], stop_requested: threading.Event) -> None:
-        self.state = State.STARTING
+        self._transition(State.STARTING)
         process: CombineProcess | None = None
         filters: dict[str, DelayProcess] = {}
         control: ControlServer | None = None
-        delay_lock = threading.Lock()
         journal_written = False
         failure: Exception | None = None
         stage = "recover a previous session"
@@ -260,17 +354,15 @@ class ShareController:
             self._wait_for_default(stop_requested)
             self._move_existing_streams(journal)
             write_json(self.paths.config_file, settings)
-            self.state = State.SHARING
             stage = "start delay control"
-
-            def on_delay(identifier: str, milliseconds: int) -> None:
-                with delay_lock:
-                    if stop_requested.is_set():
-                        raise RuntimeError("Sharing is stopping.")
-                    self._set_delay(identifier, milliseconds, filters, settings)
-
-            control = ControlServer(self.paths.control_socket, on_delay)
+            control = ControlServer(self.paths.control_socket, self.set_delay)
             control.start()
+            with self._control_lock:
+                self._filters = filters
+                self._active_devices = {device.id: device for device in devices}
+                self._settings = settings
+                self._stop_requested = stop_requested
+            self._transition(State.SHARING)
             print("Sharing audio. Press Ctrl+C to stop and restore your settings.", flush=True)
             stage = "share audio"
             while not stop_requested.wait(0.5):
@@ -284,7 +376,8 @@ class ShareController:
             logging.exception("Sharing failed while trying to %s", stage)
             failure = RuntimeError(f"Could not {stage}: {error}")
         finally:
-            self.state = State.STOPPING
+            # Wait for any in-progress public control, then reject new ones.
+            self._transition(State.STOPPING)
             if control is not None:
                 try:
                     control.stop()
@@ -292,10 +385,8 @@ class ShareController:
                     logging.exception("Could not stop the delay control server")
                     failure = RuntimeError(f"{failure or 'Sharing stopped.'} {error}")
             try:
-                # Let a pending control request finish before restoring audio.
-                with delay_lock:
-                    if journal_written:
-                        recover(self.backend, self.paths)
+                if journal_written:
+                    recover(self.backend, self.paths)
             except Exception as error:
                 logging.exception("Could not restore audio settings")
                 failure = RuntimeError(f"{failure or 'Sharing stopped.'} {error}")
@@ -312,6 +403,11 @@ class ShareController:
                     except Exception as error:
                         logging.exception("Could not stop device delay filter")
                         failure = RuntimeError(f"{failure or 'Sharing stopped.'} {error}")
-            self.state = State.ERROR if failure else State.IDLE
+            with self._control_lock:
+                self._filters = {}
+                self._active_devices = {}
+                self._settings = {}
+                self._stop_requested = None
+            self._transition(State.ERROR if failure else State.IDLE)
         if failure is not None:
             raise failure

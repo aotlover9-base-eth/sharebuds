@@ -11,9 +11,8 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .audio.backend import AudioBackend
+from .audio.process import APPLICATION_ID, COMBINED_SINK
 from .config import Paths, write_json
-
-COMBINED_SINK = "sharebuds_combined"
 
 
 @contextmanager
@@ -40,7 +39,9 @@ def stream_serial(stream: dict[str, Any]) -> str | None:
 def stream_is_owned(stream: dict[str, Any]) -> bool:
     properties = stream.get("properties", {})
     names = (properties.get("node.name", ""), properties.get("application.name", ""))
-    return any(str(name).lower().startswith("sharebuds") for name in names)
+    return (properties.get("application.id") == APPLICATION_ID
+            or properties.get("sharebuds.role") in ("combine-output", "delay-output", "delay-sink")
+            or any(str(name).lower().startswith("sharebuds") for name in names))
 
 
 def stream_routes(sinks: list[dict[str, Any]], streams: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -18,6 +18,7 @@ class FakeAudio:
         self.streams = [{"index": 10, "sink": 1, "properties": {"object.serial": "100"}}]
         self.default = "speaker"
         self.fail_move = False
+        self.auto_stop = True
         self.delays = {}
 
     @staticmethod
@@ -55,7 +56,7 @@ class FakeAudio:
 
     def set_default_sink(self, name):
         self.default = name
-        if name == "sharebuds_combined":
+        if name == "sharebuds_combined" and self.auto_stop:
             self.stop_requested.set()
 
     def set_volume(self, name, volume):
@@ -181,22 +182,72 @@ def test_unexpected_delay_filter_target_rolls_back(session, monkeypatch):
     assert not paths.state_file.exists()
 
 
-def test_live_delay_updates_only_selected_filter_and_persists(session):
+def test_live_controls_update_selected_outputs_and_persist_preferences(session):
     controller, audio, paths, event = session
-    from sharebuds.controller import DelayProcess
+    before = audio.list_sinks()
+    audio.auto_stop = False
+    ready = threading.Event()
+    transitions = []
+    errors = []
 
-    delay_filter = DelayProcess(paths.runtime_dir, "speaker", "speaker", 0)
-    delay_filter.start()
-    controller.state = State.SHARING
-    settings = {"devices": {"speaker": {"volume": 40, "delay_ms": 0}}, "groups": {}}
-    controller._set_delay("speaker", 240, {"speaker": delay_filter}, settings)
-    assert audio.delays[delay_filter.sink_name] == 240
-    assert load_settings(paths.config_file)["devices"]["speaker"]["delay_ms"] == 240
-    with pytest.raises(RuntimeError, match="not selected"):
-        controller._set_delay("hdmi", 100, {"speaker": delay_filter}, settings)
-    with pytest.raises(RuntimeError, match="between"):
-        controller._set_delay("speaker", 501, {"speaker": delay_filter}, settings)
-    delay_filter.stop()
+    def on_state(state):
+        transitions.append(state)
+        if state is State.SHARING:
+            ready.set()
+
+    controller = ShareController(audio, paths, on_state=on_state)
+
+    def share():
+        try:
+            controller.share(["speaker", "hdmi"], event)
+        except Exception as error:
+            errors.append(error)
+
+    worker = threading.Thread(target=share, daemon=True)
+    worker.start()
+    try:
+        assert ready.wait(timeout=3), errors
+        controller.set_delay("speaker", 240)
+        controller.set_volume("speaker", 67)
+        controller.set_mute("hdmi", True)
+        controller.set_master_volume(23)
+        assert audio.delays["sharebuds.delay.speaker"] == 240
+        assert audio.delays["sharebuds.delay.hdmi"] == 0
+        sinks = {sink["name"]: sink for sink in audio.list_sinks()}
+        assert sinks["speaker"]["volume"]["left"]["value"] == 67 * 65536 // 100
+        assert sinks["hdmi"]["mute"] is True
+        assert sinks["sharebuds_combined"]["volume"]["left"]["value"] == 23 * 65536 // 100
+        assert sinks["hdmi"]["volume"]["left"]["value"] == 40 * 65536 // 100
+        with pytest.raises(RuntimeError, match="not selected"):
+            controller.set_delay("unselected", 100)
+        with pytest.raises(RuntimeError, match="between"):
+            controller.set_delay("speaker", 501)
+        with pytest.raises(RuntimeError, match="between"):
+            controller.set_volume("speaker", 101)
+    finally:
+        event.set()
+        worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert not errors
+    assert audio.list_sinks() == before
+    preferences = load_settings(paths.config_file)["devices"]
+    assert preferences["speaker"] == {"delay_ms": 240, "volume": 67}
+    assert transitions == [State.STARTING, State.SHARING, State.STOPPING, State.IDLE]
+
+
+def test_idle_preference_changes_do_not_change_audio(session):
+    controller, audio, paths, event = session
+    before = audio.list_sinks()
+    controller.set_preference("speaker", volume=75, delay_ms=150)
+    controller.set_preference("speaker", volume=32)
+    assert audio.list_sinks() == before
+    assert load_settings(paths.config_file)["devices"]["speaker"] == {"volume": 32, "delay_ms": 150}
+    with pytest.raises(RuntimeError, match="not sharing"):
+        controller.set_volume("speaker", 50)
+    with pytest.raises(RuntimeError, match="not sharing"):
+        controller.set_mute("speaker", True)
+    with pytest.raises(RuntimeError, match="not sharing"):
+        controller.set_master_volume(50)
 
 
 def test_invalid_selection_never_changes_audio(session):
@@ -230,6 +281,20 @@ def test_session_lock_excludes_second_controller(session):
     with session_lock(paths):
         with pytest.raises(RuntimeError, match="already running"):
             controller.restore()
+
+
+def test_restore_failure_notifies_observer(session, monkeypatch):
+    _, audio, paths, _ = session
+    transitions = []
+    controller = ShareController(audio, paths, on_state=transitions.append)
+
+    def fail(*args):
+        raise RuntimeError("injected restoration failure")
+
+    monkeypatch.setattr("sharebuds.controller.recover", fail)
+    with pytest.raises(RuntimeError, match="injected restoration failure"):
+        controller.restore()
+    assert transitions == [State.STOPPING, State.ERROR]
 
 
 def test_damaged_settings_are_backed_up(tmp_path):

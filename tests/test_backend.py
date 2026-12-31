@@ -166,3 +166,108 @@ def test_calibration_targets_only_combined_output(monkeypatch, tmp_path):
     assert command[:4] == ("pw-cat", "--playback", "--target=sharebuds_combined", "--properties")
     assert json.loads(command[4])["node.dont-fallback"] is True
     assert command[-1] == str(wav)
+
+
+def test_live_delay_caches_node_id_and_rediscovers_on_failure(monkeypatch):
+    graph = [{
+        "id": 1, "type": "PipeWire:Interface:Node",
+        "info": {"props": {"node.name": "sharebuds.delay.test", "object.serial": 5}},
+    }]
+    calls = []
+    delay_seconds = 0.0
+    fail_once = False
+
+    def run(*args):
+        nonlocal delay_seconds, fail_once
+        calls.append(args)
+        if args[0] == "pw-dump":
+            return json.dumps(graph)
+        if args[1] == "enum-params":
+            return f'String "dl:Delay (s)"\nFloat {delay_seconds:.6f}\nString "dr:Delay (s)"\nFloat {delay_seconds:.6f}'
+        assert args[1] == "set-param"
+        if fail_once:
+            fail_once = False
+            raise RuntimeError("node disappeared")
+        delay_seconds = json.loads(args[-1])["params"][1]
+        return ""
+
+    monkeypatch.setattr(backend, "run_command", run)
+    audio = AudioBackend()
+    audio.set_delay("sharebuds.delay.test", 100)
+    assert sum(1 for call in calls if call == ("pw-dump", "--no-colors")) == 1
+
+    calls.clear()
+    audio.set_delay("sharebuds.delay.test", 200)
+    assert sum(1 for call in calls if call == ("pw-dump", "--no-colors")) == 0
+    assert calls[0] == ("pw-dump", "--no-colors", "1")
+
+    calls.clear()
+    fail_once = True
+    audio.set_delay("sharebuds.delay.test", 300)
+    assert sum(1 for call in calls if call == ("pw-dump", "--no-colors")) == 1
+    assert calls[0] == ("pw-dump", "--no-colors", "1")
+    assert calls[-2][:3] == ("pw-cli", "set-param", "1")
+
+
+def test_live_delay_rediscovers_when_cached_serial_changes(monkeypatch):
+    graph = [{
+        "id": 1, "type": "PipeWire:Interface:Node",
+        "info": {"props": {"node.name": "sharebuds.delay.test", "object.serial": 5}},
+    }]
+    calls = []
+    delay_seconds = 0.0
+
+    def run(*args):
+        nonlocal delay_seconds
+        calls.append(args)
+        if args[0] == "pw-dump":
+            return json.dumps(graph)
+        if args[1] == "enum-params":
+            return f'String "dl:Delay (s)"\nFloat {delay_seconds:.6f}\nString "dr:Delay (s)"\nFloat {delay_seconds:.6f}'
+        assert args[1] == "set-param"
+        delay_seconds = json.loads(args[-1])["params"][1]
+        return ""
+
+    monkeypatch.setattr(backend, "run_command", run)
+    audio = AudioBackend()
+    audio.set_delay("sharebuds.delay.test", 100)
+
+    # Simulate PipeWire recycling node ID 1 with a different serial and name.
+    calls.clear()
+    graph[0] = {
+        "id": 1, "type": "PipeWire:Interface:Node",
+        "info": {"props": {"node.name": "other.node", "object.serial": 99}},
+    }
+    graph.append({
+        "id": 7, "type": "PipeWire:Interface:Node",
+        "info": {"props": {"node.name": "sharebuds.delay.test", "object.serial": 100}},
+    })
+    audio.set_delay("sharebuds.delay.test", 250)
+    assert calls[0] == ("pw-dump", "--no-colors", "1")
+    assert ("pw-dump", "--no-colors") in calls
+    assert calls[-2][:3] == ("pw-cli", "set-param", "7")
+
+
+def test_configured_default_returns_none_when_value_is_null(monkeypatch):
+    graph = [{
+        "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "default"},
+        "metadata": [{"subject": 0, "key": "default.configured.audio.sink", "value": None}],
+    }]
+    monkeypatch.setattr(backend, "run_command", lambda *args: json.dumps(graph))
+    assert AudioBackend().configured_default() is None
+
+
+def test_graph_helpers_handle_null_info_and_missing_card_fields(monkeypatch):
+    sinks = [{"name": "alsa_output.test.analog-stereo", "description": "Test", "card": 1}]
+    cards = [{"index": 1}]  # missing name
+    graph = [
+        {"id": 1, "type": "PipeWire:Interface:Node", "info": None},
+        {"id": 2, "type": "PipeWire:Interface:Link", "info": None},
+        {"id": 3, "type": "PipeWire:Interface:Metadata", "props": None},
+    ]
+    monkeypatch.setattr(backend, "run_command", lambda *args: json.dumps(
+        sinks if args[-1] == "sinks" else cards if args[-1] == "cards" else graph
+    ))
+    audio = AudioBackend()
+    assert len(audio.list_devices()) == 1
+    assert audio.combined_targets() == set()

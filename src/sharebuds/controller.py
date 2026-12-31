@@ -331,7 +331,10 @@ class ShareController:
             # before modifying it, as well as the earlier profile's volume.
             current_sinks = {sink["name"]: sink for sink in self.backend.list_sinks()}
             for device in devices:
-                journal["volumes"].setdefault(device.node_name, capture_volume(current_sinks[device.node_name]))
+                sink = current_sinks.get(device.node_name)
+                if sink is None:
+                    raise RuntimeError(f"Output {device.name} disappeared before sharing started.")
+                journal["volumes"].setdefault(device.node_name, capture_volume(sink))
             save_journal(self.paths, journal)
             for device in devices:
                 preference = settings["devices"].setdefault(device.id, {"volume": 40, "delay_ms": 0})

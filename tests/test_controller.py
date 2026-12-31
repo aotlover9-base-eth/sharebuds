@@ -303,3 +303,48 @@ def test_damaged_settings_are_backed_up(tmp_path):
     assert load_settings(settings) == {"devices": {}, "groups": {}}
     assert not settings.exists()
     assert settings.with_suffix(".json.damaged").read_text(encoding="utf-8") == "not JSON"
+
+
+def test_recover_skips_profile_poll_when_no_profile_changed(tmp_path):
+    from sharebuds.recovery import capture_volume, recover
+
+    paths = Paths(tmp_path / "config/config.json", tmp_path / "state/state.json",
+                  tmp_path / "runtime", tmp_path / "state/app.log")
+    sink_calls = 0
+
+    class MissingSinkBackend:
+        def list_sinks(self):
+            nonlocal sink_calls
+            sink_calls += 1
+            return []
+
+        def list_cards(self):
+            return []
+
+        def set_default_sink(self, name):
+            pass
+
+        def default_sink(self):
+            return "speaker"
+
+        def list_streams(self):
+            return []
+
+    save_journal(paths, {
+        "version": 1,
+        "default_sink": "speaker",
+        "configured_default": "speaker",
+        "volumes": {"missing_sink": {"channels": [30000, 30000], "mute": False}},
+        "profiles": {},
+        "autoswitch": None,
+        "streams": [],
+    })
+    with pytest.raises(RuntimeError, match="has not been restored"):
+        recover(MissingSinkBackend(), paths)
+    # Only the initial restore_volumes check and restore_streams check should run.
+    assert sink_calls == 2
+
+    with pytest.raises(RuntimeError, match="Cannot read volume"):
+        capture_volume({"name": "broken"})
+    with pytest.raises(RuntimeError, match="Cannot read volume"):
+        capture_volume({"name": "empty", "volume": {}})

@@ -55,10 +55,11 @@ def stream_routes(sinks: list[dict[str, Any]], streams: list[dict[str, Any]]) ->
 
 def capture_volume(sink: dict[str, Any]) -> dict[str, Any]:
     """Capture exact per-channel PulseAudio volume values and mute state."""
-    values = [int(channel["value"]) for channel in sink["volume"].values()]
-    if not values:
-        raise RuntimeError(f"Cannot read volume for {sink['name']}.")
-    return {"channels": values, "mute": bool(sink["mute"])}
+    volume = sink.get("volume")
+    if not isinstance(volume, dict) or not volume:
+        raise RuntimeError(f"Cannot read volume for {sink.get('name', 'unknown output')}.")
+    values = [int(channel["value"]) for channel in volume.values()]
+    return {"channels": values, "mute": bool(sink.get("mute", False))}
 
 
 def read_journal(path: Path) -> dict[str, Any]:
@@ -131,15 +132,19 @@ def recover(backend: AudioBackend, paths: Paths) -> bool:
 
     attempt("find current outputs", restore_volumes)
 
+    profiles_changed = False
+
     def restore_profiles() -> None:
+        nonlocal profiles_changed
         cards = {card["name"]: card for card in backend.list_cards()}
         for name, profile in list(journal["profiles"].items()):
             if name not in cards:
                 errors.append(f"Bluetooth card {name} is unavailable; reconnect it and run sharebuds restore.")
             else:
                 if cards[name].get("active_profile") != profile:
-                    if not attempt(f"restore profile of {name}", lambda: backend.card_profile(name, profile)):
+                    if not attempt(f"restore profile of {name}", lambda c=name, p=profile: backend.card_profile(c, p)):
                         continue
+                    profiles_changed = True
                 del journal["profiles"][name]
                 save_journal(paths, journal)
 
@@ -147,12 +152,13 @@ def recover(backend: AudioBackend, paths: Paths) -> bool:
     # A later retry can still reach that sink, rather than losing it.
     if not errors and journal["profiles"]:
         attempt("find audio cards", restore_profiles)
-    deadline = time.monotonic() + 3
-    while journal["volumes"] and not errors:
-        attempt("find outputs after restoring profiles", restore_volumes)
-        if not journal["volumes"] or time.monotonic() >= deadline:
-            break
-        time.sleep(0.15)
+    if profiles_changed:
+        deadline = time.monotonic() + 3
+        while journal["volumes"] and not errors:
+            attempt("find outputs after restoring profiles", restore_volumes)
+            if not journal["volumes"] or time.monotonic() >= deadline:
+                break
+            time.sleep(0.15)
     for name in journal["volumes"]:
         errors.append(f"Volume of {name} has not been restored; reconnect it and run sharebuds restore.")
 
@@ -187,7 +193,7 @@ def recover(backend: AudioBackend, paths: Paths) -> bool:
     attempt("restore playback routes", restore_streams)
     if errors:
         raise RuntimeError("Audio recovery is incomplete. " + " ".join(errors) + f" Recovery file: {paths.state_file}")
-    paths.state_file.unlink()
+    paths.state_file.unlink(missing_ok=True)
     logging.info("Audio settings restored.")
     return True
 

@@ -18,6 +18,7 @@ def test_desktop_service_runs_audio_off_main_thread_and_restores_on_close(tmp_pa
     volume_changed = threading.Event()
     calls = []
     errors = []
+    refreshes = 0
 
     # Deliver notifications immediately for the fake test; production uses
     # GLib.idle_add to marshal these callbacks back to the GTK main thread.
@@ -25,6 +26,8 @@ def test_desktop_service_runs_audio_off_main_thread_and_restores_on_close(tmp_pa
 
     class Backend:
         def list_devices(self):
+            nonlocal refreshes
+            refreshes += 1
             assert threading.get_ident() != main
             return [Device("one", "One", "one", "wired"), Device("two", "Two", "two", "usb")]
 
@@ -73,6 +76,7 @@ def test_desktop_service_runs_audio_off_main_thread_and_restores_on_close(tmp_pa
     ui.start_monitor()
     assert discovered.wait(2)
     assert ui.available
+    assert refreshes == 1
     ui.volume("one", 55)
     ui.share(["one", "two"])
     assert sharing.wait(2)

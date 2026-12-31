@@ -1,0 +1,166 @@
+/* ShareBuds native GTK4 / libadwaita styling.
+ * Uses semantic Adwaita colors and alpha() so both light and dark themes
+ * on GNOME and Hyprland stay crisp and high-contrast.
+ */
+
+.status-banner {
+    padding: 12px 16px;
+    border-radius: 12px;
+    border: 1px solid alpha(currentColor, 0.10);
+    background-color: alpha(currentColor, 0.04);
+    transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.status-banner.status-ready {
+    background-color: alpha(@accent_bg_color, 0.10);
+    border-color: alpha(@accent_bg_color, 0.25);
+}
+
+.status-banner.status-active {
+    background-color: alpha(@success_bg_color, 0.14);
+    border-color: alpha(@success_bg_color, 0.35);
+}
+
+.status-banner.status-busy {
+    background-color: alpha(@accent_bg_color, 0.08);
+    border-color: alpha(@accent_bg_color, 0.20);
+}
+
+.status-banner.status-error {
+    background-color: alpha(@error_bg_color, 0.12);
+    border-color: alpha(@error_bg_color, 0.32);
+}
+
+.status-icon.status-ready {
+    color: @accent_color;
+}
+
+.status-icon.status-active {
+    color: @success_color;
+}
+
+.status-icon.status-busy {
+    color: @accent_color;
+}
+
+.status-icon.status-error {
+    color: @error_color;
+}
+
+.status-pill {
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.82em;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    background-color: alpha(currentColor, 0.08);
+}
+
+.status-pill.pill-accent {
+    background-color: alpha(@accent_bg_color, 0.18);
+    color: @accent_color;
+}
+
+.status-pill.pill-success {
+    background-color: alpha(@success_bg_color, 0.22);
+    color: @success_color;
+}
+
+.status-pill.pill-warning {
+    background-color: alpha(@warning_bg_color, 0.22);
+    color: @warning_color;
+}
+
+.status-pill.pill-error {
+    background-color: alpha(@error_bg_color, 0.20);
+    color: @error_color;
+}
+
+.device-icon-tile {
+    min-width: 34px;
+    min-height: 34px;
+    border-radius: 9px;
+    background-color: alpha(currentColor, 0.07);
+    color: alpha(currentColor, 0.80);
+    transition: background-color 150ms ease, color 150ms ease;
+}
+
+.device-row.device-selected .device-icon-tile {
+    background-color: alpha(@accent_bg_color, 0.18);
+    color: @accent_color;
+}
+
+.badge {
+    padding: 1px 7px;
+    border-radius: 6px;
+    font-size: 0.78em;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    background-color: alpha(currentColor, 0.07);
+    color: alpha(currentColor, 0.82);
+}
+
+.badge-codec {
+    background-color: alpha(@accent_bg_color, 0.14);
+    color: @accent_color;
+}
+
+.badge-battery {
+    background-color: alpha(@success_bg_color, 0.16);
+    color: @success_color;
+}
+
+.badge-battery-low {
+    background-color: alpha(@warning_bg_color, 0.22);
+    color: @warning_color;
+}
+
+.badge-delay {
+    background-color: alpha(@accent_bg_color, 0.16);
+    color: @accent_color;
+}
+
+.readout {
+    font-variant-numeric: tabular-nums;
+    font-size: 0.88em;
+    font-weight: 500;
+    min-width: 40px;
+}
+
+.readout-delay {
+    font-variant-numeric: tabular-nums;
+    font-size: 0.90em;
+    font-weight: 600;
+    min-width: 56px;
+}
+
+.muted-toggle:checked {
+    color: @error_color;
+    background-color: alpha(@error_bg_color, 0.16);
+}
+
+.calibrate-toggle:checked {
+    color: @accent_color;
+    background-color: alpha(@accent_bg_color, 0.18);
+}
+
+.footer-bar {
+    padding: 10px 18px;
+}
+
+.primary-action {
+    min-width: 136px;
+}
+
+.nudge-button {
+    min-width: 34px;
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: 0.84em;
+    font-variant-numeric: tabular-nums;
+}
+
+.device-meta {
+    font-size: 0.82em;
+    opacity: 0.72;
+}

@@ -97,7 +97,6 @@ class UiService:
                 except RuntimeError as error:
                     logging.warning("Startup audio recovery: %s", error)
                     self._error(error)
-            self.refresh(restart_monitor=False)
             self._monitor.start()
         self._submit(start)
 
@@ -307,7 +306,9 @@ class UiService:
             try:
                 self._executor.shutdown(wait=True, cancel_futures=True)
                 self._monitor.stop()
-                for thread in (self._share_thread, self._calibration_thread):
+                with self._lock:
+                    threads = (self._share_thread, self._calibration_thread)
+                for thread in threads:
                     if thread is not None:
                         thread.join()
             except Exception:

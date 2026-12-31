@@ -3,14 +3,29 @@
 from __future__ import annotations
 
 import signal
+from pathlib import Path
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from .window import ShareBudsWindow
+
+
+def _load_css() -> None:
+    css_path = Path(__file__).with_name("style.css")
+    if not css_path.is_file():
+        return
+    display = Gdk.Display.get_default()
+    if display is None:
+        return
+    provider = Gtk.CssProvider()
+    provider.load_from_path(str(css_path))
+    Gtk.StyleContext.add_provider_for_display(
+        display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
 
 
 class ShareBudsApplication(Adw.Application):
@@ -23,6 +38,7 @@ class ShareBudsApplication(Adw.Application):
 
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
+        _load_css()
         for signum in (signal.SIGINT, signal.SIGTERM):
             source = GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, self._request_shutdown)
             self._signal_sources.append(source)

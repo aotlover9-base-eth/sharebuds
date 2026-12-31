@@ -194,7 +194,10 @@ class DeviceMonitor:
         parser = DumpParser()
         changes = DeviceChanges()
         error_text = b""
-        refresh_at = None
+        debounce_seconds = 0.2
+        max_debounce_seconds = 0.5
+        first_change_at: float | None = None
+        refresh_at: float | None = None
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ, "output")
             selector.register(process.stderr, selectors.EVENT_READ, "error")
@@ -210,11 +213,15 @@ class DeviceMonitor:
                         error_text = (error_text + chunk)[-4096:]
                     else:
                         for objects in parser.feed(chunk):
-                            if changes.update(objects) and refresh_at is None:
-                                refresh_at = time.monotonic() + 0.15
+                            if changes.update(objects):
+                                now = time.monotonic()
+                                if first_change_at is None:
+                                    first_change_at = now
+                                refresh_at = min(now + debounce_seconds, first_change_at + max_debounce_seconds)
                 if refresh_at is not None and time.monotonic() >= refresh_at:
                     if not self._stop_requested.is_set():
                         self._on_change()
+                    first_change_at = None
                     refresh_at = None
         if not self._stop_requested.is_set():
             details = error_text.decode("utf-8", errors="replace").strip()

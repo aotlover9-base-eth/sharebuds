@@ -20,11 +20,11 @@ MAC_PATTERN = re.compile(r"([0-9a-f]{2}(?:[:_][0-9a-f]{2}){5})", re.IGNORECASE)
 DELAY_CONTROLS = ("dl:Delay (s)", "dr:Delay (s)")
 
 
-def run_command(*args: str) -> str:
+def run_command(*args: str, timeout: float = 10) -> str:
     """Run a system command with a timeout and readable failures."""
     try:
         result = subprocess.run(
-            list(args), capture_output=True, text=True, timeout=10,
+            list(args), capture_output=True, text=True, timeout=timeout,
             env={**os.environ, "LC_ALL": "C"}, check=False,
         )
     except FileNotFoundError as error:
@@ -123,6 +123,9 @@ def device_for_sink(sink: dict[str, Any], cards: dict[str, dict[str, Any]]) -> D
 class AudioBackend:
     """Access the system audio graph for sharing, recovery and diagnostics."""
 
+    def __init__(self) -> None:
+        self._delay_nodes: dict[str, tuple[int, Any]] = {}
+
     def list_sinks(self) -> list[dict[str, Any]]:
         return json_list(run_command("pactl", "--format=json", "list", "sinks"), "pactl list sinks")
 
@@ -134,14 +137,18 @@ class AudioBackend:
 
     def list_devices(self) -> list[Device]:
         sinks = self.list_sinks()
-        cards = {}
+        cards: dict[str, dict[str, Any]] = {}
         for card in self.list_cards():
-            cards[str(card["index"])] = card
-            cards[card["name"]] = card
-            if card["name"].startswith("bluez_card.") or properties(card).get("device.api") == "bluez5":
-                address = bluetooth_address(card)
-                if address:
-                    cards[address] = card
+            index = card.get("index")
+            if index is not None:
+                cards[str(index)] = card
+            card_name = card.get("name")
+            if isinstance(card_name, str):
+                cards[card_name] = card
+                if card_name.startswith("bluez_card.") or properties(card).get("device.api") == "bluez5":
+                    address = bluetooth_address(card)
+                    if address:
+                        cards[address] = card
         devices: dict[str, Device] = {}
         for sink in sinks:
             device = device_for_sink(sink, cards)
@@ -159,12 +166,14 @@ class AudioBackend:
         for entry in graph:
             if entry.get("type") != "PipeWire:Interface:Metadata":
                 continue
-            if entry.get("props", {}).get("metadata.name") != "default":
+            if (entry.get("props") or {}).get("metadata.name") != "default":
                 continue
             for metadata in entry.get("metadata", []):
                 if metadata.get("subject") != 0 or metadata.get("key") != CONFIGURED_DEFAULT:
                     continue
                 value = metadata.get("value")
+                if value is None:
+                    return None
                 if isinstance(value, str):
                     try:
                         value = json.loads(value)
@@ -195,7 +204,7 @@ class AudioBackend:
 
     def _nodes(self, graph: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
         return {
-            entry["id"]: entry.get("info", {}).get("props", {})
+            entry["id"]: (entry.get("info") or {}).get("props") or {}
             for entry in graph if entry.get("type") == "PipeWire:Interface:Node"
         }
 
@@ -205,7 +214,7 @@ class AudioBackend:
         for entry in graph:
             if entry.get("type") != "PipeWire:Interface:Link":
                 continue
-            info = entry.get("info", {})
+            info = entry.get("info") or {}
             if info.get("state") in ("error", "unlinked"):
                 continue
             if info.get("output-node-id") in branches:
@@ -237,12 +246,7 @@ class AudioBackend:
         branches = {node_id for node_id, props in nodes.items() if props.get("node.name") == output_name}
         return self._linked_targets(graph, nodes, branches)
 
-    def set_delay(self, node_name: str, delay_ms: int) -> None:
-        """Update both live filter channels and confirm the reported values."""
-        if type(delay_ms) is not int or not 0 <= delay_ms <= 500:
-            raise RuntimeError("Delay must be a whole number from 0 to 500 ms.")
-        if not node_name.startswith(DELAY_SINK_PREFIX):
-            raise RuntimeError("Delay can only be changed on a ShareBuds delay sink.")
+    def _discover_delay_node(self, node_name: str) -> tuple[int, Any]:
         nodes = self._nodes(self._graph())
         output_name = DELAY_OUTPUT_PREFIX + node_name.removeprefix(DELAY_SINK_PREFIX)
         candidates = [node_id for name in (node_name, output_name)
@@ -252,22 +256,14 @@ class AudioBackend:
 
         # Discover the controls on the filter's own streams before writing.
         # The PipeWire Props parameter contains an alternating string/float struct.
-        node_id = None
         for candidate in candidates:
             output = run_command("pw-cli", "enum-params", str(candidate), "Props")
             if set(delay_values(output)) == set(DELAY_CONTROLS):
-                node_id = candidate
-                break
-        if node_id is None:
-            raise RuntimeError(f"The filter did not expose stereo delay controls. Inspect pw-cli enum-params {candidates[0]} Props.")
+                serial = nodes[candidate].get("object.serial")
+                return candidate, serial
+        raise RuntimeError(f"The filter did not expose stereo delay controls. Inspect pw-cli enum-params {candidates[0]} Props.")
 
-        # Check that the numerical node ID still belongs to the same filter.
-        current = self._nodes(self._graph()).get(node_id, {})
-        original = nodes[node_id]
-        if (current.get("node.name") != original.get("node.name")
-                or current.get("object.serial") != original.get("object.serial")):
-            raise RuntimeError("The delay node changed while being inspected. Try again.")
-
+    def _apply_delay(self, node_id: int, delay_ms: int) -> None:
         seconds = delay_ms / 1000.0
         values = [control for name in DELAY_CONTROLS for control in (name, seconds)]
         payload = json.dumps({"params": values})
@@ -278,6 +274,44 @@ class AudioBackend:
                 return
             time.sleep(0.05)
         raise RuntimeError(f"PipeWire did not confirm a {delay_ms} ms delay on both channels. Inspect pw-cli enum-params {node_id} Props.")
+
+    def _cached_delay_matches(self, node_id: int, node_name: str, serial: Any) -> bool:
+        output_name = DELAY_OUTPUT_PREFIX + node_name.removeprefix(DELAY_SINK_PREFIX)
+        try:
+            data = json.loads(run_command("pw-dump", "--no-colors", str(node_id)))
+        except (RuntimeError, json.JSONDecodeError):
+            return False
+        if not isinstance(data, list):
+            return False
+        for entry in data:
+            if entry.get("id") != node_id or entry.get("type") != "PipeWire:Interface:Node":
+                continue
+            props = (entry.get("info") or {}).get("props") or {}
+            return (
+                props.get("object.serial") == serial
+                and props.get("node.name") in (node_name, output_name)
+            )
+        return False
+
+    def set_delay(self, node_name: str, delay_ms: int) -> None:
+        """Update both live filter channels and confirm the reported values."""
+        if type(delay_ms) is not int or not 0 <= delay_ms <= 500:
+            raise RuntimeError("Delay must be a whole number from 0 to 500 ms.")
+        if not node_name.startswith(DELAY_SINK_PREFIX):
+            raise RuntimeError("Delay can only be changed on a ShareBuds delay sink.")
+        cached = self._delay_nodes.get(node_name)
+        if cached is not None:
+            node_id, serial = cached
+            if self._cached_delay_matches(node_id, node_name, serial):
+                try:
+                    self._apply_delay(node_id, delay_ms)
+                    return
+                except RuntimeError:
+                    pass
+            self._delay_nodes.pop(node_name, None)
+        node_id, serial = self._discover_delay_node(node_name)
+        self._apply_delay(node_id, delay_ms)
+        self._delay_nodes[node_name] = (node_id, serial)
 
     def play_calibration_click(self, wav_path: Path) -> None:
         """Play a calibration WAV only through the active combined sink."""

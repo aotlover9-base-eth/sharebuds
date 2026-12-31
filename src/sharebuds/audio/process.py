@@ -232,26 +232,26 @@ class _PipeWireProcess:
 
     def stop(self) -> None:
         """Stop and reap the child, and remove only its generated config."""
-        process = self._process
-        if process is not None:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=3)
-            logger.info("PipeWire child exited with status %s", process.returncode)
+        try:
+            process = self._process
+            if process is not None:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=3)
+                logger.info("PipeWire child exited with status %s", process.returncode)
+        finally:
             self._process = None
-
-        if self._log_thread is not None:
-            if self._log_thread.ident is not None:
-                self._log_thread.join(timeout=2)
-            self._log_thread = None
-
-        if self._config_path is not None:
-            self._config_path.unlink(missing_ok=True)
-            self._config_path = None
+            if self._log_thread is not None:
+                if self._log_thread.ident is not None:
+                    self._log_thread.join(timeout=2)
+                self._log_thread = None
+            if self._config_path is not None:
+                self._config_path.unlink(missing_ok=True)
+                self._config_path = None
 
 
 class CombineProcess(_PipeWireProcess):

@@ -94,3 +94,38 @@ def test_monitor_debounces_changes_and_reaps_its_child(monkeypatch):
     assert changes == ["sharebuds-device-monitor", "sharebuds-device-monitor"]
     assert not errors
     assert len(created) == 1 and created[0].poll() is not None
+
+
+def test_monitor_trailing_debounce_coalesces_burst(monkeypatch):
+    real_popen = subprocess.Popen
+    changes = []
+    errors = []
+    done = threading.Event()
+    script = (
+        "import json, sys, time\n"
+        "for i in range(4):\n"
+        "    print(json.dumps([{'id': i + 1, 'type': 'PipeWire:Interface:Node', "
+        "'info': {'props': {'node.name': f'alsa_output.test{i}.analog-stereo', 'media.class': 'Audio/Sink'}}}]), flush=True)\n"
+        "    time.sleep(0.06)\n"
+        "time.sleep(30)\n"
+    )
+
+    def fake_popen(command, **kwargs):
+        return real_popen([sys.executable, "-c", script], **kwargs)
+
+    def changed():
+        changes.append(threading.current_thread().name)
+        if len(changes) >= 2:
+            done.set()
+
+    monkeypatch.setattr(monitor.subprocess, "Popen", fake_popen)
+    watcher = DeviceMonitor(changed, errors.append)
+    try:
+        watcher.start()
+        assert done.wait(timeout=3)
+        # Allow a moment to confirm no extra refresh fires from the burst.
+        threading.Event().wait(0.25)
+    finally:
+        watcher.stop()
+    assert len(changes) == 2
+    assert not errors

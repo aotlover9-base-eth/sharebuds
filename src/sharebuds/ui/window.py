@@ -100,21 +100,34 @@ class DeviceRow(Adw.ExpanderRow):
         self.add_prefix(self.checkbox)
 
         self.icon_tile = Gtk.Box(valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
+        self.icon_tile.set_size_request(36, 36)
         self.icon_tile.add_css_class("device-icon-tile")
         self.kind_icon = Gtk.Image(icon_name=_KIND_ICONS.get(device.kind, "audio-speakers-symbolic"))
-        self.kind_icon.set_pixel_size(16)
+        self.kind_icon.set_pixel_size(18)
+        self.kind_icon.set_halign(Gtk.Align.CENTER)
+        self.kind_icon.set_valign(Gtk.Align.CENTER)
+        self.kind_icon.set_hexpand(True)
+        self.kind_icon.set_vexpand(True)
         self.icon_tile.append(self.kind_icon)
         self.add_prefix(self.icon_tile)
 
-        # Suffix: compact badges + inline volume + mute toggle
-        self.badge_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5, valign=Gtk.Align.CENTER)
-        self.badge_box.set_margin_end(6)
+        # Suffix: compact badges in a fixed-width slot + aligned volume slider + mute
+        self.badge_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=4,
+            valign=Gtk.Align.CENTER,
+            halign=Gtk.Align.END,
+        )
+        self.badge_box.set_size_request(136, -1)
+        self.badge_box.set_margin_end(8)
         self.add_suffix(self.badge_box)
 
         initial_volume = int(preference.get("volume", 40))
-        volume_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, valign=Gtk.Align.CENTER)
-        self.volume = make_slider(100, initial_volume, f"Volume for {device.name}", 96)
+        volume_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+        volume_box.set_size_request(152, -1)
+        self.volume = make_slider(100, initial_volume, f"Volume for {device.name}", 104)
         self.volume_readout = Gtk.Label(label=f"{initial_volume}%", xalign=1, valign=Gtk.Align.CENTER)
+        self.volume_readout.set_size_request(42, -1)
         self.volume_readout.add_css_class("readout")
         volume_box.append(self.volume)
         volume_box.append(self.volume_readout)
@@ -171,17 +184,17 @@ class DeviceRow(Adw.ExpanderRow):
         # Expanded technical identifier row (read-only, selectable)
         self.meta_row = Adw.ActionRow(use_markup=False)
         self.meta_row.set_title("Output ID")
-        self.meta_row.add_css_class("device-meta")
         self.meta_label = Gtk.Label(
             label=device.id,
             xalign=1,
+            valign=Gtk.Align.CENTER,
             selectable=True,
             use_markup=False,
             ellipsize=Pango.EllipsizeMode.END,
         )
         self.meta_label.add_css_class("caption")
         self.meta_label.add_css_class("monospace")
-        self.meta_label.add_css_class("dim-label")
+        self.meta_label.add_css_class("device-meta-chip")
         self.meta_row.add_suffix(self.meta_label)
         self.add_row(self.meta_row)
 
@@ -204,13 +217,13 @@ class DeviceRow(Adw.ExpanderRow):
         if snapshot != self._snapshot:
             self._snapshot = snapshot
             self.set_title(device.name)
+            self.set_title_lines(1)
+            self.set_subtitle_lines(1)
             kind_text = format_kind(device.kind)
             subtitle_parts = [kind_text]
             profile_text = format_profile(device.profile)
             if profile_text:
                 subtitle_parts.append(profile_text)
-            if device.codec:
-                subtitle_parts.append(device.codec)
             self.set_subtitle(" · ".join(subtitle_parts))
 
             icon_name = _KIND_ICONS.get(device.kind, "audio-speakers-symbolic")
@@ -351,10 +364,11 @@ class ShareBudsWindow(Adw.ApplicationWindow):
         super().__init__(
             application=application,
             title="ShareBuds",
-            default_width=780,
-            default_height=620,
+            default_width=760,
+            default_height=580,
         )
-        self.set_size_request(500, 400)
+        self.add_css_class("sharebuds-window")
+        self.set_size_request(560, 420)
         self.state = State.IDLE
         self.selected_ids: set[str] = set()
         self.rows: dict[str, DeviceRow] = {}

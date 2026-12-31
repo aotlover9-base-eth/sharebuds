@@ -23,7 +23,7 @@ Live PipeWire and PulseAudio commands (`pw-dump`, `wpctl status`, `pactl info`) 
 
 ## Implementation plan
 
-### Phase 1 — Command-line sharing and recovery
+### Phase 1 - Command-line sharing and recovery
 
 1. Build Python models, configuration/state storage, an audio backend and a controller that the future GTK interface can reuse. Implement `list`, `share`, `restore` and `doctor` in the CLI.
 2. Discover real output nodes through `pw-dump` and PulseAudio JSON queries. Stable device identifiers use Bluetooth MAC addresses and other devices' node names. Filter ShareBuds virtual nodes from discovery.
@@ -33,32 +33,32 @@ Live PipeWire and PulseAudio commands (`pw-dump`, `wpctl status`, `pactl info`) 
 6. Implement transactional rollback, graceful shutdown and crash recovery. Child processes will die with the owning application using Linux parent-death signaling, set in a small child launcher before it executes PipeWire, with a parent identity check to cover the launch race. Recovery must be repeatable and retain the journal until restoration succeeds. Only modify the app's generated files and owned processes.
 7. Verify `list`, `doctor` and fake-backend rollback tests. Hardware acceptance is sound from two selected devices, followed by restoration of normal audio on Ctrl+C. Check a forced termination and subsequent `restore` as well.
 
-### Phase 2 — Synchronization and calibration
+### Phase 2 - Synchronization and calibration
 
 - Add a stereo delay filter per device. Route the combined sink to these filters using the anchored name pattern `~^sharebuds[.]delay[.].*$`. Verify each filter's playback links point to its intended physical sink before sharing.
 - The installed filter-chain documentation confirms the `delay` builtin, `max-delay`, input/output ports `In` and `Out`, and the `Delay (s)` control. The stereo `Props` payload was verified offline with the installed SPA JSON-to-pod library. Live updates first enumerate the actual filter controls with `pw-cli enum-params ID Props`, write both channel values together, and read them back before saving the new delay.
 - Add 0–500 ms manual delay control through the CLI/backend and save calibration per device. The foreground sharing session owns a private Unix socket so a second CLI can adjust the filters without restarting them. Play a generated calibration click once per second with `pw-cat --playback --target=sharebuds_combined`. Test automatic latency compensation against manual adjustment and disable it if it cancels the adjustment. Test mpv and a browser for lip sync and inspect `pw-link -t`, `pactl list sinks`, and node latency parameters.
 - On each delay output, set `target.object` to the exact physical node name, `node.dont-fallback = true`, `node.dont-move = true`, `node.dont-reconnect = true`, `node.passive = true` and `state.restore-target = false`. Installed WirePlumber scripts confirm that the first two `dont-*` properties prevent fallback and metadata redirection, and that target restoration can be disabled for owned streams. Recreate a branch when a target returns because `dont-reconnect` can destroy its stream when the target disappears. Verify the real links with `pw-link -l`.
 
-### Phase 3 — Desktop interface
+### Phase 3 - Desktop interface
 
 - Build the single libadwaita window with accessible device selection, start/stop status, delay and volume controls, and system light/dark styling. Keep audio operations off the GTK main thread and share the backend with the CLI. Process `pw-dump --monitor --no-colors` as a sequence of JSON arrays, updating nodes by object ID. Validate keyboard navigation and both Wayland desktops.
 
-### Phase 4 — Bluetooth and groups
+### Phase 4 - Bluetooth and groups
 
 - Use Gio D-Bus ObjectManager and property-change signals for BlueZ device discovery and connection state. Use the documented Adapter1 and Device1 methods for scan, pair, trust, connect, disconnect and forget; implement a lifetime Agent1 with asynchronous PIN/passkey and confirmation prompts. Register an app-specific agent and retain adapter/object-path information for multi-adapter setups.
 - Handle device loss and return without interrupting other devices. Stop and restore when the final device disappears. Implement per-device volume/mute, master volume, saved device preferences and named groups. Start previously unseen devices at 40% volume. Show battery and codec only when reported.
 
-### Phase 5 — Error handling and automated tests
+### Phase 5 - Error handling and automated tests
 
 - Complete every failure case in SPEC.md §8, including one attempted child restart, damaged-settings backups, recovery from partially completed operations and actionable diagnostics.
 - Test with fake backends and anonymized graph fixtures. Cover state transitions, rollbacks, config generation, delay calculations and removal/reconnection. Tests will leave real audio settings untouched.
 
-### Phase 6 — Installation
+### Phase 6 - Installation
 
 - Add PKGBUILD, desktop entry, icon and beginner-friendly README. Validate build dependencies against the installed Arch package database and ask before package installation. Test `makepkg -si` and launching from the desktop menu after authorization.
 
-### Phase 7 — Optional Auracast
+### Phase 7 - Optional Auracast
 
 - Proceed only when `doctor` establishes broadcast support in the real controller, kernel, BlueZ and PipeWire configuration. Keep the feature off by default and independent of ordinary sharing. LC3 availability alone does not establish broadcast support.
 

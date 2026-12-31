@@ -24,7 +24,7 @@ def _load_css() -> None:
     provider = Gtk.CssProvider()
     provider.load_from_path(str(css_path))
     Gtk.StyleContext.add_provider_for_display(
-        display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        display, provider, Gtk.STYLE_PROVIDER_PRIORITY_USER
     )
 
 

@@ -4,7 +4,7 @@
 
 **One laptop. Two (or more) pairs of earbuds. Zero passing one earbud back and forth.**
 
-Watch a movie together, vibe to the same playlist, or share a video on Linux — everyone gets their own earbuds, in sync, at their own volume.
+Watch a movie together, vibe to the same playlist, or share a video on Linux -> everyone gets their own earbuds, in sync, at their own volume.
 
 ![Linux](https://img.shields.io/badge/Linux-Arch%20%7C%20CachyOS-1793d1?style=flat-square&logo=archlinux&logoColor=white)
 ![PipeWire](https://img.shields.io/badge/Audio-PipeWire-3b82f6?style=flat-square)
@@ -35,12 +35,12 @@ Open **ShareBuds**, tick the earbuds you want, hit **Start Sharing**, and press 
 
 ## What it does (the fun stuff)
 
-- **Multi-output audio** — Mix Bluetooth earbuds, wired headphones, USB, or HDMI speakers together at the same time.
-- **Individual volume & mute** — One friend likes it loud, the other doesn't? Everyone gets their own slider (plus a Master slider when you just want to shush everything).
-- **Live delay sync** — Different earbuds lag differently. Slide the delay (`0–500 ms`) while music is playing until the beats line up.
-- **Built-in click calibration** — Plays a steady tick so you can tune two pairs together like a mini DJ.
-- **Safe cleanup** — Hit Stop (or close the window) and your normal audio settings come right back. No broken sound left behind.
-- **Friendly UI** — Clean GTK4/libadwaita window with live codec & battery badges.
+- **Multi-output audio:** Mix Bluetooth earbuds, wired headphones, USB, or HDMI speakers together at the same time.
+- **Individual volume & mute:** One friend likes it loud, the other doesn't? Everyone gets their own slider (plus a Master slider when you just want to shush everything).
+- **Live delay sync:** Different earbuds lag differently. Slide the delay (`0-500 ms`) while music is playing until the beats line up.
+- **Built-in click calibration:** Plays a steady tick so you can tune two pairs together like a mini DJ.
+- **Safe cleanup:** Hit Stop (or close the window) and your normal audio settings come right back. No broken sound left behind.
+- **Friendly UI:** Clean solid GTK4/libadwaita window with live codec & battery badges.
 
 ---
 

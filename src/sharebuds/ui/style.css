@@ -1,166 +1,299 @@
-/* ShareBuds native GTK4 / libadwaita styling.
- * Uses semantic Adwaita colors and alpha() so both light and dark themes
- * on GNOME and Hyprland stay crisp and high-contrast.
+/* ShareBuds solid GTK4 / libadwaita theme.
+ * Forces a permanent opaque surface so compositor transparency and
+ * wallpaper bleed-through never reduce readability.
  */
+
+window.background,
+window.background.csd,
+.sharebuds-window {
+    background-color: #16181d;
+    background-image: none;
+    color: #eef1f5;
+}
+
+headerbar,
+.toolbarview > box > headerbar,
+windowhandle > headerbar {
+    background-color: #111317;
+    background-image: none;
+    color: #eef1f5;
+    border-bottom: 1px solid #262b35;
+    box-shadow: none;
+}
+
+.footer-bar {
+    padding: 12px 18px;
+    background-color: #111317;
+    background-image: none;
+    border-top: 1px solid #262b35;
+    color: #eef1f5;
+}
 
 .status-banner {
     padding: 12px 16px;
     border-radius: 12px;
-    border: 1px solid alpha(currentColor, 0.10);
-    background-color: alpha(currentColor, 0.04);
+    border: 1px solid #2c323e;
+    background-color: #1d2128;
+    background-image: none;
     transition: background-color 180ms ease, border-color 180ms ease;
 }
 
 .status-banner.status-ready {
-    background-color: alpha(@accent_bg_color, 0.10);
-    border-color: alpha(@accent_bg_color, 0.25);
+    background-color: #1a2430;
+    border-color: #2f4b66;
 }
 
 .status-banner.status-active {
-    background-color: alpha(@success_bg_color, 0.14);
-    border-color: alpha(@success_bg_color, 0.35);
+    background-color: #162922;
+    border-color: #2a5a46;
 }
 
 .status-banner.status-busy {
-    background-color: alpha(@accent_bg_color, 0.08);
-    border-color: alpha(@accent_bg_color, 0.20);
+    background-color: #1a2430;
+    border-color: #2f4b66;
 }
 
 .status-banner.status-error {
-    background-color: alpha(@error_bg_color, 0.12);
-    border-color: alpha(@error_bg_color, 0.32);
+    background-color: #2c1a1d;
+    border-color: #6b2f38;
 }
 
 .status-icon.status-ready {
-    color: @accent_color;
+    color: #78b7f5;
 }
 
 .status-icon.status-active {
-    color: @success_color;
+    color: #5cd69a;
 }
 
 .status-icon.status-busy {
-    color: @accent_color;
+    color: #78b7f5;
 }
 
 .status-icon.status-error {
-    color: @error_color;
+    color: #f2747c;
 }
 
 .status-pill {
     padding: 3px 10px;
     border-radius: 999px;
-    font-size: 0.82em;
+    font-size: 0.80em;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    background-color: alpha(currentColor, 0.08);
+    background-color: #2b313c;
+    color: #dce2ea;
 }
 
 .status-pill.pill-accent {
-    background-color: alpha(@accent_bg_color, 0.18);
-    color: @accent_color;
+    background-color: #22384e;
+    color: #8cc4fa;
 }
 
 .status-pill.pill-success {
-    background-color: alpha(@success_bg_color, 0.22);
-    color: @success_color;
+    background-color: #1f4032;
+    color: #6ee7ab;
 }
 
 .status-pill.pill-warning {
-    background-color: alpha(@warning_bg_color, 0.22);
-    color: @warning_color;
+    background-color: #42351b;
+    color: #f5c96b;
 }
 
 .status-pill.pill-error {
-    background-color: alpha(@error_bg_color, 0.20);
-    color: @error_color;
+    background-color: #472228;
+    color: #f79298;
+}
+
+list.boxed-list {
+    background-color: #1d2128;
+    background-image: none;
+    border-radius: 12px;
+    border: 1px solid #2b313c;
+    box-shadow: none;
+}
+
+list.boxed-list > row.expander,
+list.boxed-list > row.expander > box > list > row.header,
+list.boxed-list > row {
+    background-color: #1d2128;
+    background-image: none;
+    color: #eef1f5;
+}
+
+list.boxed-list > row.expander.device-selected > box > list > row.header {
+    background-color: #212a36;
+}
+
+list.boxed-list > row.expander list.nested {
+    background-color: #181b22;
+    background-image: none;
+    border-top: 1px solid #282e39;
+}
+
+list.boxed-list > row.expander list.nested > row {
+    background-color: #181b22;
+    background-image: none;
+    color: #e4e9f0;
 }
 
 .device-icon-tile {
-    min-width: 34px;
-    min-height: 34px;
-    border-radius: 9px;
-    background-color: alpha(currentColor, 0.07);
-    color: alpha(currentColor, 0.80);
+    min-width: 36px;
+    min-height: 36px;
+    border-radius: 10px;
+    background-color: #292f3a;
+    color: #cfd6e0;
     transition: background-color 150ms ease, color 150ms ease;
 }
 
 .device-row.device-selected .device-icon-tile {
-    background-color: alpha(@accent_bg_color, 0.18);
-    color: @accent_color;
+    background-color: #233b54;
+    color: #8cc4fa;
 }
 
 .badge {
-    padding: 1px 7px;
+    padding: 2px 7px;
     border-radius: 6px;
-    font-size: 0.78em;
+    font-size: 0.76em;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    background-color: alpha(currentColor, 0.07);
-    color: alpha(currentColor, 0.82);
+    background-color: #2a303b;
+    color: #cfd6e0;
 }
 
 .badge-codec {
-    background-color: alpha(@accent_bg_color, 0.14);
-    color: @accent_color;
+    background-color: #22384e;
+    color: #8cc4fa;
 }
 
 .badge-battery {
-    background-color: alpha(@success_bg_color, 0.16);
-    color: @success_color;
+    background-color: #1f3f31;
+    color: #6ee7ab;
 }
 
 .badge-battery-low {
-    background-color: alpha(@warning_bg_color, 0.22);
-    color: @warning_color;
+    background-color: #42351b;
+    color: #f5c96b;
 }
 
 .badge-delay {
-    background-color: alpha(@accent_bg_color, 0.16);
-    color: @accent_color;
+    background-color: #283354;
+    color: #9cb8ff;
 }
 
 .readout {
     font-variant-numeric: tabular-nums;
-    font-size: 0.88em;
-    font-weight: 500;
+    font-size: 0.86em;
+    font-weight: 600;
     min-width: 40px;
+    color: #e4e9f0;
 }
 
 .readout-delay {
     font-variant-numeric: tabular-nums;
-    font-size: 0.90em;
+    font-size: 0.88em;
     font-weight: 600;
     min-width: 56px;
+    color: #eef1f5;
+}
+
+.muted-toggle {
+    color: #cbd3de;
+}
+
+.muted-toggle:hover {
+    background-color: #292f3a;
 }
 
 .muted-toggle:checked {
-    color: @error_color;
-    background-color: alpha(@error_bg_color, 0.16);
+    color: #ff8a92;
+    background-color: #432227;
+}
+
+.calibrate-toggle {
+    background-color: #232832;
+    border: 1px solid #313845;
+    color: #eef1f5;
 }
 
 .calibrate-toggle:checked {
-    color: @accent_color;
-    background-color: alpha(@accent_bg_color, 0.18);
-}
-
-.footer-bar {
-    padding: 10px 18px;
+    color: #8cc4fa;
+    background-color: #20374d;
+    border-color: #3b6994;
 }
 
 .primary-action {
-    min-width: 136px;
+    min-width: 142px;
+    font-weight: 700;
+}
+
+.primary-action.destructive-action {
+    background-color: #c93d47;
+    color: #ffffff;
+}
+
+.primary-action.destructive-action:hover {
+    background-color: #d94a54;
 }
 
 .nudge-button {
-    min-width: 34px;
-    padding-left: 6px;
-    padding-right: 6px;
-    font-size: 0.84em;
+    min-width: 36px;
+    padding: 4px 7px;
+    font-size: 0.82em;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
+    background-color: #252b36;
+    border: 1px solid #323946;
+    border-radius: 7px;
+    color: #e4e9f0;
 }
 
-.device-meta {
-    font-size: 0.82em;
-    opacity: 0.72;
+.nudge-button:hover {
+    background-color: #2f3644;
+}
+
+.device-meta-chip {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background-color: #232833;
+    color: #9aa6b5;
+}
+
+.footer-bar .muted-toggle {
+    color: #dce2ea;
+}
+
+scale trough {
+    background-color: #303744;
+}
+
+scale highlight {
+    background-color: #78b7f5;
+}
+
+scale slider {
+    background-color: #eef1f5;
+    border: 1px solid #1b1f26;
+}
+
+checkbutton check {
+    background-color: #252b35;
+    border-color: #4b5565;
+}
+
+checkbutton check:checked {
+    background-color: #78b7f5;
+    border-color: #78b7f5;
+    color: #0e1721;
+}
+
+popover > contents {
+    background-color: #1f242c;
+    color: #eef1f5;
+    border: 1px solid #303744;
+}
+
+dialog.alert-dialog,
+.dialog-action-area {
+    background-color: #1d2128;
+    color: #eef1f5;
 }
